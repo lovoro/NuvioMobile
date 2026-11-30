@@ -105,6 +105,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     containerHeight: Dp,
 ) {
     val runtime = this
+    val exportSubtitleSrt = rememberPlayerSubtitleSrtExporter()
     var showSubtitleAutomationSettingsDialog by remember { mutableStateOf(false) }
     var showClearSubtitleCacheConfirmation by remember { mutableStateOf(false) }
     var isClearingSubtitleCache by remember { mutableStateOf(false) }
@@ -468,6 +469,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         showResizeModeAction = false,
                         expandAllActions = true,
                         onSubtitleAutomationSettingsClick = { showSubtitleAutomationSettingsDialog = true },
+                        onDownloadSubtitleClick = {
+                            val srt = buildLearningSubtitleSrt(PlayerLearningSubtitleState.cues)
+                            if (srt.isNotBlank()) {
+                                exportSubtitleSrt(learningSubtitleSrtFileName(title), srt)
+                            }
+                        },
                     )
                 },
                 modifier = Modifier

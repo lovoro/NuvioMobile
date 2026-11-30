@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
@@ -139,6 +140,7 @@ internal fun PlayerControlActions(
     iconTint: Color = Color.White,
     expandAllActions: Boolean = false,
     onSubtitleAutomationSettingsClick: (() -> Unit)? = null,
+    onDownloadSubtitleClick: (() -> Unit)? = null,
 ) {
     val actions = playerControlActions(
         playbackSnapshot = playbackSnapshot,
@@ -206,6 +208,18 @@ internal fun PlayerControlActions(
                         onClick = {
                             onInteraction()
                             onSubtitleAutomationSettingsClick()
+                        },
+                        iconSize = 22.dp,
+                        tint = iconTint,
+                    )
+                }
+                if (onDownloadSubtitleClick != null) {
+                    PlayerAction(
+                        description = "下载字幕",
+                        icon = Icons.Rounded.Download,
+                        onClick = {
+                            onInteraction()
+                            onDownloadSubtitleClick()
                         },
                         iconSize = 22.dp,
                         tint = iconTint,

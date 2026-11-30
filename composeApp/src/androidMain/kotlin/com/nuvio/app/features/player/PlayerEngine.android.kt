@@ -867,7 +867,54 @@ private fun ExoPlayerSurface(
                 manualTranslationBlockMessage == null,
                 manualTranslationBlockMessage,
             )
-            val languagePair = configuredPair?.takeIf { sourceLanguageMatches }
+            // The addon configuration remains authoritative whenever it is available.
+            // Only when no valid pair can be read do we derive the pair locally:
+            // selected embedded source subtitle must match the currently selected audio,
+            // and the native target is the device's first preferred language.
+            val languagePair = configuredPair?.takeIf { sourceLanguageMatches } ?: if (configuredPair == null) {
+                val selectedAudioLanguage = exoPlayer.currentTracks.groups.asSequence()
+                    .filter { it.type == C.TRACK_TYPE_AUDIO }
+                    .flatMap { group ->
+                        (0 until group.length).asSequence()
+                            .filter(group::isTrackSelected)
+                            .map { group.getTrackFormat(it).language.orEmpty() }
+                    }
+                    .firstOrNull { language ->
+                        language.isNotBlank() && !language.equals("und", ignoreCase = true) &&
+                            !language.equals("unknown", ignoreCase = true)
+                    }
+                val deviceTargetLanguage = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull()
+                val fallbackPair = if (
+                    selectedAudioLanguage != null &&
+                    deviceTargetLanguage != null &&
+                    SubtitleLanguageMatching.trackMatchesLanguage(
+                        name = format.label?.toString(),
+                        language = format.language,
+                        trackId = format.id,
+                        target = selectedAudioLanguage,
+                    )
+                ) {
+                    selectedAudioLanguage to deviceTargetLanguage
+                } else {
+                    null
+                }
+                if (fallbackPair != null) {
+                    Log.i(
+                        TAG,
+                        "Double Subtitles language config unavailable; using local language pair " +
+                            "source=${fallbackPair.first} target=${fallbackPair.second}",
+                    )
+                } else {
+                    Log.w(
+                        TAG,
+                        "Double Subtitles language config unavailable and local fallback could not be resolved: " +
+                            "audio=$selectedAudioLanguage subtitle=${format.language}/${format.label} device=$deviceTargetLanguage",
+                    )
+                }
+                fallbackPair
+            } else {
+                null
+            }
 
             suspend fun loadSourceOnly() {
                 PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
