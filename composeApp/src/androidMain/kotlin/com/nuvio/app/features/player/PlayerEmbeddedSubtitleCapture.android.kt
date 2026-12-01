@@ -36,7 +36,30 @@ internal object PlayerEmbeddedSubtitleCapture {
         val key = selectedTrackKey ?: return@Runnable
         val entry = tracks[key] ?: return@Runnable
         val snapshot = synchronized(entry.lock) {
-            entry.pendingCues.values.toList().also { entry.pendingCues.clear() }
+            val pending = entry.pendingCues.values.toList().also { entry.pendingCues.clear() }
+            if (pending.isEmpty()) {
+                pending
+            } else {
+                // Re-publish the surrounding neighbourhood together with the new
+                // cues: pairing and spanning-cue splits are decided over
+                // neighbouring cues, so a newly arrived cue can change the
+                // translation of an already published neighbour (a merged target
+                // cue gets split and its first source cue keeps only the first
+                // sentence). Publishing only the new batch would leave the stale
+                // full text on the earlier cue forever.
+                val fromMs = pending.minOf { it.startTimeMs } - NEIGHBORHOOD_MARGIN_MS
+                val toMs = pending.maxOf { it.endTimeMs } + NEIGHBORHOOD_MARGIN_MS
+                val byKey = linkedMapOf<String, LearningSubtitleCue>()
+                pending.forEach { cue ->
+                    byKey["${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"] = cue
+                }
+                entry.cues.values.forEach { cue ->
+                    if (cue.endTimeMs >= fromMs && cue.startTimeMs <= toMs) {
+                        byKey.putIfAbsent("${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}", cue)
+                    }
+                }
+                byKey.values.toList()
+            }
         }
         if (snapshot.isNotEmpty() && selectionGeneration == generation && selectedTrackKey == key) {
             val readyCues = displayableCues(snapshot)
