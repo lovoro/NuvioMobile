@@ -120,6 +120,11 @@ internal object PlayerEmbeddedSubtitleCapture {
         var parserCapturedCueCount: Int = 0,
         // Keys written by TextOutput fallback, retired when timed parser capture takes over.
         val fallbackCueKeys: MutableSet<String> = linkedSetOf(),
+        // Whole-track Traditional/Simplified decision for the target track:
+        // sampled from raw cue texts, locked once enough evidence has arrived.
+        var traditionalDecision: Boolean? = null,
+        val scriptSampleTexts: MutableList<String> = mutableListOf(),
+        var scriptSampleHanChars: Int = 0,
     )
 
     fun configureSource(sourceIdentity: String) {
@@ -569,26 +574,68 @@ internal object PlayerEmbeddedSubtitleCapture {
             LearningSubtitleCue(
                 startTimeMs = startMs,
                 endTimeMs = endMs,
-                text = if (isTargetTrack) {
-                    val track = tracks[key]
-                    val converted = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
-                        text = text,
-                        trackLanguage = track?.language,
-                        trackLabel = track?.label,
-                    )
-                    if (conversionDecisionLogged.add(key)) {
-                        Log.i(
-                            TAG,
-                            "target subtitle script: language=${track?.language} label=${track?.label} " +
-                                "traditionalDetected=${OpenCcSubtitleTextConverter.isTraditionalTrack(text, track?.language, track?.label)} " +
-                                "converted=${converted != text}",
-                        )
-                    }
-                    converted
-                } else text,
+                text = text,
             )
         }
         val cueAdded = synchronized(entry.lock) {
+            val cuesToStore = if (isTargetTrack) {
+                // Judge the script once for the whole track instead of per cue:
+                // per-cue detection missed Traditional cues containing no
+                // Traditional-only character, leaving them unconverted.
+                capturedCues.forEach { cue ->
+                    entry.scriptSampleTexts += cue.text
+                    entry.scriptSampleHanChars += cue.text.count { char ->
+                        Character.UnicodeScript.of(char.code) == Character.UnicodeScript.HAN
+                    }
+                }
+                if (entry.traditionalDecision == null &&
+                    (entry.scriptSampleTexts.size >= 8 || entry.scriptSampleHanChars >= 120 ||
+                        entry.scriptSampleTexts.size >= 40)
+                ) {
+                    entry.traditionalDecision = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                        samples = entry.scriptSampleTexts,
+                        trackLanguage = entry.language,
+                        trackLabel = entry.label,
+                    )
+                    if (entry.traditionalDecision == true) {
+                        // Convert cues stored before the decision was locked.
+                        val rebuilt = LinkedHashMap<String, LearningSubtitleCue>()
+                        entry.cues.values.forEach { stored ->
+                            val converted = stored.copy(
+                                text = OpenCcSubtitleTextConverter.toSimplified(stored.text),
+                            )
+                            rebuilt["${converted.startTimeMs}|${converted.endTimeMs}|${converted.text}"] = converted
+                        }
+                        entry.cues.clear()
+                        entry.cues.putAll(rebuilt)
+                    }
+                    if (conversionDecisionLogged.add(key)) {
+                        Log.i(
+                            TAG,
+                            "target subtitle script: language=${entry.language} label=${entry.label} " +
+                                "traditionalDecision=${entry.traditionalDecision} " +
+                                "samples=${entry.scriptSampleTexts.size}",
+                        )
+                    }
+                }
+                when (entry.traditionalDecision) {
+                    true -> capturedCues.map { cue ->
+                        cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                    }
+                    false -> capturedCues
+                    null -> capturedCues.map { cue ->
+                        cue.copy(
+                            text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
+                                text = cue.text,
+                                trackLanguage = entry.language,
+                                trackLabel = entry.label,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                capturedCues
+            }
             if (isSourceTrack) {
                 if (entry.parserCapturedCueCount == 0) {
                     // Parser timing takes over: remove only estimated live-fallback records.
@@ -603,7 +650,7 @@ internal object PlayerEmbeddedSubtitleCapture {
                 entry.parserCapturedCueCount += capturedCues.size
             }
             var added = false
-            capturedCues.forEach { cue ->
+            cuesToStore.forEach { cue ->
                 val cueKey = "${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"
                 if (!entry.cues.containsKey(cueKey)) {
                     added = true

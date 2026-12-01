@@ -161,6 +161,9 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // Keep the actual intervals so slightly shifted duplicate Cluster reads remain recognized.
         val emittedSourceCues = mutableListOf<LearningSubtitleCue>()
         val consumedTargetCues = mutableListOf<LearningSubtitleCue>()
+        // Whole-track Traditional decision for the target track, resolved from
+        // accumulated cue texts (see OpenCcSubtitleTextConverter).
+        var targetTraditionalDecision: Boolean? = null
         var complete = true
         while (pendingPositions.isNotEmpty()) {
             if (budget.requests >= MAX_REQUESTS || budget.bytes >= MAX_BYTES) {
@@ -217,16 +220,42 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     LearningSubtitleCue(
                         cue.startTimeMs,
                         cue.endTimeMs,
-                        OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
-                            text = cue.text,
-                            trackLanguage = targetTrackInfo?.language,
-                            trackLabel = targetTrackInfo?.label,
-                        ),
+                        // Raw until the whole-track decision locks; a locked
+                        // Traditional decision converts at ingestion, and cues
+                        // ingested earlier are converted retroactively below.
+                        if (targetTraditionalDecision == true) {
+                            OpenCcSubtitleTextConverter.toSimplified(cue.text)
+                        } else {
+                            cue.text
+                        },
                     )
                 }
             }.orEmpty()
             allSourceCues += sourceCues
             allTargetCues += targetCues
+            if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
+                val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                    samples = allTargetCues.take(80).map { it.text },
+                    trackLanguage = targetTrackInfo?.language,
+                    trackLabel = targetTrackInfo?.label,
+                )
+                if (resolved != null) {
+                    targetTraditionalDecision = resolved
+                    if (resolved) {
+                        val convertedTargets = allTargetCues.map { cue ->
+                            cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                        }
+                        allTargetCues.clear()
+                        allTargetCues += convertedTargets
+                        // Keep consumed-cue identity (text + interval) consistent.
+                        val convertedConsumed = consumedTargetCues.map { cue ->
+                            cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                        }
+                        consumedTargetCues.clear()
+                        consumedTargetCues += convertedConsumed
+                    }
+                }
+            }
 
             // Source-only extraction has no target cues to pair, but the selected subtitle
             // still needs to populate the learning list incrementally.
@@ -272,6 +301,19 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // The same cue can be exposed by neighboring/overlapping Cluster indexes with
         // slightly shifted timestamps. Collapse only same-text cues whose intervals overlap
         // and whose start times are close; repeated dialogue at a later time stays separate.
+        if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
+            val fallback = allTargetCues.map { cue ->
+                cue.copy(
+                    text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
+                        text = cue.text,
+                        trackLanguage = targetTrackInfo?.language,
+                        trackLabel = targetTrackInfo?.label,
+                    ),
+                )
+            }
+            allTargetCues.clear()
+            allTargetCues += fallback
+        }
         val uniqueSourceCues = deduplicateOverlappingCues(allSourceCues)
         val uniqueTargetCues = deduplicateOverlappingCues(allTargetCues)
         val finalPairs = pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues)
