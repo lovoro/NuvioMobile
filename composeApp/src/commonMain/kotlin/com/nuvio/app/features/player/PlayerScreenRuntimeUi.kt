@@ -1808,7 +1808,10 @@ private fun LearningSubtitlePanel(
                             },
                         ),
                         contentDescription = "Translate subtitles",
-                        tint = Color.Unspecified,
+                        // Monochrome glyph: recolor like the neighbouring toolbar
+                        // icons (SkipPrevious/SkipNext use the same tint), so the
+                        // mark inverts with the panel instead of staying baked white.
+                        tint = Color(0xFF343A43),
                         modifier = Modifier.size(24.dp),
                     )
                 }
