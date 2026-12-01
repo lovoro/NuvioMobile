@@ -234,25 +234,35 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             allSourceCues += sourceCues
             allTargetCues += targetCues
             if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
-                val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                    samples = allTargetCues.take(80).map { it.text },
-                    trackLanguage = targetTrackInfo?.language,
-                    trackLabel = targetTrackInfo?.label,
-                )
-                if (resolved != null) {
-                    targetTraditionalDecision = resolved
-                    if (resolved) {
-                        val convertedTargets = allTargetCues.map { cue ->
-                            cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                // Wait for a usable sample before judging the whole track, mirroring
+                // the live-capture path: deciding on the first Cluster alone can
+                // misread the track and disable conversion for the whole extraction.
+                val sampleCues = allTargetCues.take(80)
+                val sampleHanChars = sampleCues.sumOf { cue ->
+                    cue.text.count { char ->
+                        Character.UnicodeScript.of(char.code) == Character.UnicodeScript.HAN
+                    }
+                }
+                if (sampleCues.size >= 8 || sampleHanChars >= 120) {
+                    val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                        samples = sampleCues.map { it.text },
+                        trackLanguage = targetTrackInfo?.language,
+                        trackLabel = targetTrackInfo?.label,
+                    )
+                    if (resolved != null) {
+                        targetTraditionalDecision = resolved
+                        if (resolved) {
+                            val convertedTargets = allTargetCues.map { cue ->
+                                cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                            }
+                            allTargetCues.clear()
+                            allTargetCues += convertedTargets
+                            // Pairs already emitted carried unconverted text. Forget
+                            // the emission bookkeeping so the pairing below re-emits
+                            // everything accumulated so far with converted text.
+                            emittedSourceCues.clear()
+                            consumedTargetCues.clear()
                         }
-                        allTargetCues.clear()
-                        allTargetCues += convertedTargets
-                        // Keep consumed-cue identity (text + interval) consistent.
-                        val convertedConsumed = consumedTargetCues.map { cue ->
-                            cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
-                        }
-                        consumedTargetCues.clear()
-                        consumedTargetCues += convertedConsumed
                     }
                 }
             }
@@ -274,7 +284,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             val availableTargets = deduplicateOverlappingCues(allTargetCues).filterNot { target ->
                 consumedTargetCues.any { consumed -> sameSubtitleCue(consumed, target) }
             }
-            val ready = pairSubtitleCuesOneToOne(
+            val settledPairs = pairSubtitleCuesOneToOne(
                 availableSources,
                 availableTargets,
                 allowNearestFallback = false,
@@ -289,10 +299,27 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     val pendingTimeMs = ticksToMs(cueTime, scale)
                     pendingTimeMs in settleStartMs..settleEndMs
                 }
-            }.map { pair ->
+            }
+            // Match the live-capture path: a target cue spanning two source cues is
+            // split between them instead of landing whole on one source. The pool is
+            // the not-yet-emitted sources only, so already emitted pairs keep the
+            // text they went out with; the final result below re-splits globally.
+            val redistributed = redistributeSpanningTargetCues(settledPairs, availableSources)
+            val ready = mutableListOf<LearningSubtitleCue>()
+            settledPairs.forEach { pair ->
                 emittedSourceCues += pair.sourceCue
                 consumedTargetCues += pair.targetCue
-                pair.sourceCue.copy(translationText = pair.targetCue.text.trim())
+                ready += pair.sourceCue.copy(
+                    translationText = redistributed[pair.sourceCue] ?: pair.targetCue.text.trim(),
+                )
+            }
+            val settledSources = settledPairs.mapTo(mutableSetOf()) { it.sourceCue }
+            redistributed.forEach { (source, segment) ->
+                if (source in settledSources) return@forEach
+                // A neighbouring unemitted source received one segment of a
+                // spanning target; emit it with that segment.
+                emittedSourceCues += source
+                ready += source.copy(translationText = segment)
             }
             if (ready.isNotEmpty()) {
                 withContext(Dispatchers.Main.immediate) { onPartialCues(ready, isPlaybackPriorityCluster) }
@@ -316,11 +343,12 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         }
         val uniqueSourceCues = deduplicateOverlappingCues(allSourceCues)
         val uniqueTargetCues = deduplicateOverlappingCues(allTargetCues)
-        val finalPairs = pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues)
-            .associate { it.sourceCue to it.targetCue }
+        val finalPairList = pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues)
+        // Same spanning-cue split as the live-capture path, over the full cue set.
+        val redistributedFinal = redistributeSpanningTargetCues(finalPairList, uniqueSourceCues)
         val pairedResult = uniqueSourceCues.map { source ->
-            finalPairs[source]?.let { target ->
-                source.copy(translationText = target.text.trim())
+            redistributedFinal[source]?.let { text ->
+                source.copy(translationText = text)
             } ?: source
         }
         return LoadResult(
