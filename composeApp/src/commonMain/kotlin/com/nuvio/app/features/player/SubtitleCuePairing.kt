@@ -187,3 +187,55 @@ internal fun redistributeSpanningTargetCues(
     }
     return result
 }
+
+/**
+ * The mirror image of the spanning split: one source cue whose dialogue the
+ * target track expresses as several separate cues. One-to-one pairing keeps
+ * only the single best target and the rest would silently vanish (target cues
+ * are never shown on their own), so a leftover target cue that lies almost
+ * entirely inside one source cue's span is appended to that source's
+ * translation, in time order. A leftover that materially overlaps a second
+ * source cue is left alone — it belongs to the spanning/split case, not here.
+ */
+internal fun mergeLeftoverTargetCues(
+    translations: Map<LearningSubtitleCue, String>,
+    pairs: List<SubtitleCuePair>,
+    sourceCues: List<LearningSubtitleCue>,
+    targetCues: List<LearningSubtitleCue>,
+    minInsideRatio: Double = 0.7,
+    maxOutsideRatio: Double = 0.3,
+    minOverlapMs: Long = 250L,
+): Map<LearningSubtitleCue, String> {
+    if (targetCues.isEmpty() || sourceCues.isEmpty()) return translations
+    val consumedTargets = pairs.mapTo(mutableSetOf()) { it.targetCue }
+    val result = translations.toMutableMap()
+    val orderedSources = sourceCues.sortedBy { it.startTimeMs }
+    targetCues.filter { it !in consumedTargets }
+        .sortedBy { it.startTimeMs }
+        .forEach { target ->
+            val duration = target.endTimeMs - target.startTimeMs
+            if (duration <= 0L) return@forEach
+            val overlaps = orderedSources.map { source ->
+                source to (minOf(source.endTimeMs, target.endTimeMs) -
+                    maxOf(source.startTimeMs, target.startTimeMs))
+            }
+            val hosts = overlaps.filter { (_, overlap) ->
+                overlap >= minOverlapMs &&
+                    overlap.toDouble() >= duration.toDouble() * minInsideRatio
+            }
+            if (hosts.size != 1) return@forEach
+            val host = hosts.single().first
+            val outsideMax = overlaps.filter { it.first != host }
+                .maxOfOrNull { it.second } ?: 0L
+            if (outsideMax.toDouble() > duration.toDouble() * maxOutsideRatio) {
+                return@forEach
+            }
+            val existing = result[host]
+            result[host] = if (existing.isNullOrBlank()) {
+                target.text.trim()
+            } else {
+                existing.trimEnd() + "\n" + target.text.trim()
+            }
+        }
+    return result
+}

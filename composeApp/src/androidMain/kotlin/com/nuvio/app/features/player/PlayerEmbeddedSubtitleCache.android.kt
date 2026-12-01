@@ -22,7 +22,7 @@ internal object PlayerEmbeddedSubtitleCache {
     private const val BILINGUAL_VERSION = 1
     private const val CONVERTER_VERSION = 2
     // Prevent reuse of partial bilingual results produced by the previous matching strategy.
-    private const val MATCHING_VERSION = 3
+    private const val MATCHING_VERSION = 4
     private const val MAX_TEXT_BYTES = 256 * 1024
     @Volatile private var appContext: Context? = null
 

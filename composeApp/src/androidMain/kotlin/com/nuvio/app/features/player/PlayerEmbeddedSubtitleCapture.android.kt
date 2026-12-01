@@ -337,8 +337,14 @@ internal object PlayerEmbeddedSubtitleCapture {
         // A target cue spanning several source cues (two dialogue lines merged
         // into one target cue) is split at sentence boundaries so its later
         // sentences land on the later source cues instead of all piling onto
-        // the first one.
-        val translationBySourceKey = redistributeSpanningTargetCues(pairs, pool)
+        // the first one. Conversely, leftover target cues lying inside a single
+        // source cue are merged onto it instead of being dropped.
+        val translationBySourceKey = mergeLeftoverTargetCues(
+            translations = redistributeSpanningTargetCues(pairs, pool),
+            pairs = pairs,
+            sourceCues = pool,
+            targetCues = nearbyTargets,
+        )
             .entries.associate { (source, text) ->
                 "${source.startTimeMs}|${source.endTimeMs}|${source.text}" to text
             }
