@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object PlayerEmbeddedSubtitleCapture {
     private const val TAG = "NuvioEmbeddedSubs"
     private const val MAX_CUES_PER_TRACK = 20_000
+    private const val NEIGHBORHOOD_MARGIN_MS = 10_000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val snapshotIntervalMs = 200L
     @Volatile private var snapshotPending = false
@@ -277,58 +278,43 @@ internal object PlayerEmbeddedSubtitleCapture {
             targetEntry.cues.values.sortedBy { it.startTimeMs }
         }
         if (candidates.isEmpty()) return sourceCues
+
+        // Pairing must be decided one-to-one over a neighborhood, not per cue in
+        // isolation: the previous implementation let every source cue independently
+        // claim its best-overlapping target, so one target cue (e.g. a name called
+        // once) could be attached to two neighbouring source cues at once.
+        // Reuse the strict one-to-one matcher (a target is handed out at most once)
+        // over all captured source cues near this batch, so claims made for cues in
+        // neighbouring batches stay consistent with this batch's decisions.
+        val batchStartMs = sourceCues.minOf { it.startTimeMs }
+        val batchEndMs = sourceCues.maxOf { it.endTimeMs }
+        val poolStartMs = batchStartMs - NEIGHBORHOOD_MARGIN_MS
+        val poolEndMs = batchEndMs + NEIGHBORHOOD_MARGIN_MS
+        val sourceEntry = selectedTrackKey?.let(tracks::get)
+        val capturedSources = sourceEntry?.let { entry ->
+            synchronized(entry.lock) { entry.cues.values.toList() }
+        }.orEmpty()
+        val poolByKey = linkedMapOf<String, LearningSubtitleCue>()
+        (capturedSources + sourceCues).forEach { cue ->
+            if (cue.endTimeMs >= poolStartMs && cue.startTimeMs <= poolEndMs) {
+                poolByKey["${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"] = cue
+            }
+        }
+        val pool = poolByKey.values.sortedBy { it.startTimeMs }
+        val nearbyTargets = candidates.filter { target ->
+            target.endTimeMs >= poolStartMs - 1_500L && target.startTimeMs <= poolEndMs + 1_500L
+        }
+        if (pool.isEmpty() || nearbyTargets.isEmpty()) return sourceCues
+        val translationBySourceKey = pairSubtitleCuesOneToOne(pool, nearbyTargets)
+            .associate { pair ->
+                "${pair.sourceCue.startTimeMs}|${pair.sourceCue.endTimeMs}|${pair.sourceCue.text}" to
+                    pair.targetCue.text.trim()
+            }
         return sourceCues.map { source ->
             if (!source.translationText.isNullOrBlank()) return@map source
-            val lowerBound = source.startTimeMs - 1_500L
-            val upperBound = source.endTimeMs + 1_500L
-            var low = 0
-            var high = candidates.size
-            while (low < high) {
-                val middle = (low + high) ushr 1
-                if (candidates[middle].startTimeMs < lowerBound) low = middle + 1 else high = middle
-            }
-            val nearby = buildList {
-                var index = low
-                while (index < candidates.size && candidates[index].startTimeMs <= upperBound) {
-                    add(candidates[index])
-                    index++
-                }
-            }
-            // Preserve the previously validated overlap-first behavior for live track capture.
-            // A long inferred live cue can overlap several short target cues, so select only
-            // the strongest overlap; if none overlaps, use the single nearest cue within 1.5s.
-            val bestOverlap = nearby
-                .filter { target ->
-                    minOf(source.endTimeMs, target.endTimeMs) >
-                        maxOf(source.startTimeMs, target.startTimeMs)
-                }
-                .maxWithOrNull(
-                    compareBy<LearningSubtitleCue> { target ->
-                        minOf(source.endTimeMs, target.endTimeMs) -
-                            maxOf(source.startTimeMs, target.startTimeMs)
-                    }.thenBy { target ->
-                        -kotlin.math.abs(
-                            (source.startTimeMs + source.endTimeMs) -
-                                (target.startTimeMs + target.endTimeMs)
-                        )
-                    }
-                )
-            val matched = bestOverlap ?: nearby
-                .filter { target ->
-                    val gap = when {
-                        target.endTimeMs < source.startTimeMs -> source.startTimeMs - target.endTimeMs
-                        target.startTimeMs > source.endTimeMs -> target.startTimeMs - source.endTimeMs
-                        else -> 0L
-                    }
-                    gap <= 1_500L
-                }
-                .minByOrNull { target ->
-                    kotlin.math.abs(
-                        (source.startTimeMs + source.endTimeMs) -
-                            (target.startTimeMs + target.endTimeMs)
-                    )
-                }
-            val translation = matched?.text?.trim().orEmpty()
+            val translation = translationBySourceKey[
+                "${source.startTimeMs}|${source.endTimeMs}|${source.text}"
+            ].orEmpty()
             if (translation.isBlank()) source else source.copy(translationText = translation)
         }
     }
