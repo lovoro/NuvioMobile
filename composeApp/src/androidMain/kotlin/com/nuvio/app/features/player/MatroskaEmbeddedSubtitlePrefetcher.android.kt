@@ -343,7 +343,13 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         }
         val uniqueSourceCues = deduplicateOverlappingCues(allSourceCues)
         val uniqueTargetCues = deduplicateOverlappingCues(allTargetCues)
-        val finalPairList = pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues)
+        // Same sequential-absorb step as the live-capture path, over the
+        // full cue set.
+        val finalPairList = absorbSequentialTargetCues(
+            pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues),
+            uniqueSourceCues,
+            uniqueTargetCues,
+        )
         // Same spanning-cue split and leftover merge as the live-capture path,
         // over the full cue set.
         val redistributedFinal = mergeLeftoverTargetCues(
