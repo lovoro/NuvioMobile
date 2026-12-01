@@ -334,23 +334,11 @@ internal object PlayerEmbeddedSubtitleCapture {
         }
         if (pool.isEmpty() || nearbyTargets.isEmpty()) return sourceCues
         val pairs = pairSubtitleCuesOneToOne(pool, nearbyTargets)
-        // A long or slightly shifted target cue can overlap the NEXT source
-        // cue more than its own, win that source in the greedy matcher, and
-        // cascade every following target one cue down the sequence. The
-        // sequential absorb pass lets an under-filled source claim the next
-        // target in sequence when it starts inside its span.
-        val absorbedPairs = absorbSequentialTargetCues(pairs, pool, nearbyTargets)
         // A target cue spanning several source cues (two dialogue lines merged
         // into one target cue) is split at sentence boundaries so its later
         // sentences land on the later source cues instead of all piling onto
-        // the first one. Conversely, leftover target cues lying inside a single
-        // source cue are merged onto it instead of being dropped.
-        val translationBySourceKey = mergeLeftoverTargetCues(
-            translations = redistributeSpanningTargetCues(absorbedPairs, pool),
-            pairs = absorbedPairs,
-            sourceCues = pool,
-            targetCues = nearbyTargets,
-        )
+        // the first one.
+        val translationBySourceKey = redistributeSpanningTargetCues(pairs, pool)
             .entries.associate { (source, text) ->
                 "${source.startTimeMs}|${source.endTimeMs}|${source.text}" to text
             }

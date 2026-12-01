@@ -128,26 +128,15 @@ internal fun splitTargetCueSegments(rawText: String): List<String> {
 internal fun redistributeSpanningTargetCues(
     pairs: List<SubtitleCuePair>,
     sourceCues: List<LearningSubtitleCue>,
-    minOverlapMs: Long = 250L,
-    minSourceCoverage: Double = 0.3,
-    maxAdjacencyGapMs: Long = 500L,
+    minOverlapMs: Long = 500L,
+    minSourceCoverage: Double = 0.4,
 ): Map<LearningSubtitleCue, String> {
     val result = mutableMapOf<LearningSubtitleCue, String>()
-    // A source can own several targets (sequential absorption); its text is
-    // their concatenation in time order, not whichever pair came last.
-    pairs.groupBy { it.sourceCue }.forEach { (source, sourcePairs) ->
-        result[source] = sourcePairs
-            .sortedBy { it.targetCue.startTimeMs }
-            .joinToString("\n") { it.targetCue.text.trim() }
-    }
+    pairs.forEach { pair -> result[pair.sourceCue] = pair.targetCue.text.trim() }
     if (pairs.isEmpty() || sourceCues.isEmpty()) return result
     val orderedSources = sourceCues.sortedBy { it.startTimeMs }
     val claimed = pairs.mapTo(mutableSetOf()) { it.sourceCue }
-    val pairCountBySource = pairs.groupingBy { it.sourceCue }.eachCount()
     pairs.sortedBy { it.sourceCue.startTimeMs }.forEach { pair ->
-        // A multi-target source already has its distribution spelled out;
-        // splitting one of its targets across neighbours would garble it.
-        if ((pairCountBySource[pair.sourceCue] ?: 0) > 1) return@forEach
         val target = pair.targetCue
         val covered = orderedSources.filter { source ->
             val overlap = minOf(source.endTimeMs, target.endTimeMs) -
@@ -156,170 +145,15 @@ internal fun redistributeSpanningTargetCues(
             overlap >= minOverlapMs && duration > 0L &&
                 overlap.toDouble() >= duration.toDouble() * minSourceCoverage
         }
-        if (covered.isEmpty() || pair.sourceCue !in covered) return@forEach
+        if (covered.size < 2 || pair.sourceCue !in covered) return@forEach
         // Never steal text from a source cue that already owns another target.
         if (covered.any { it != pair.sourceCue && it in claimed }) return@forEach
         val segments = splitTargetCueSegments(target.text)
-        var effectiveCovered = covered
-        if (segments.size == covered.size + 1) {
-            // Adjacency rescue: the target carries one more segment than the
-            // sources it measurably covers. If exactly one unpaired immediate
-            // neighbour sits within the gap tolerance without overlapping the
-            // target, it almost certainly owns the extra segment (e.g. a short
-            // shouted name right before the covered cue). Ambiguity — zero or
-            // two qualifying neighbours — leaves the split untouched.
-            val firstIndex = orderedSources.indexOf(covered.first())
-            val lastIndex = orderedSources.indexOf(covered.last())
-            val neighbours = listOfNotNull(
-                orderedSources.getOrNull(firstIndex - 1),
-                orderedSources.getOrNull(lastIndex + 1),
-            ).filter { neighbour ->
-                neighbour !in claimed && run {
-                    val gap = when {
-                        neighbour.endTimeMs <= target.startTimeMs ->
-                            target.startTimeMs - neighbour.endTimeMs
-                        neighbour.startTimeMs >= target.endTimeMs ->
-                            neighbour.startTimeMs - target.endTimeMs
-                        else -> -1L
-                    }
-                    gap in 0..maxAdjacencyGapMs
-                }
-            }
-            if (neighbours.size == 1) {
-                effectiveCovered = (covered + neighbours.single()).sortedBy { it.startTimeMs }
-            }
-        }
-        if (segments.size != effectiveCovered.size) return@forEach
-        effectiveCovered.forEachIndexed { index, source ->
+        if (segments.size != covered.size) return@forEach
+        covered.forEachIndexed { index, source ->
             result[source] = segments[index]
             claimed += source
         }
     }
     return result
-}
-
-/**
- * The mirror image of the spanning split: one source cue whose dialogue the
- * target track expresses as several separate cues. One-to-one pairing keeps
- * only the single best target and the rest would silently vanish (target cues
- * are never shown on their own), so a leftover target cue that lies almost
- * entirely inside one source cue's span is appended to that source's
- * translation, in time order. A leftover that materially overlaps a second
- * source cue is left alone — it belongs to the spanning/split case, not here.
- */
-internal fun mergeLeftoverTargetCues(
-    translations: Map<LearningSubtitleCue, String>,
-    pairs: List<SubtitleCuePair>,
-    sourceCues: List<LearningSubtitleCue>,
-    targetCues: List<LearningSubtitleCue>,
-    minInsideRatio: Double = 0.7,
-    maxOutsideRatio: Double = 0.3,
-    minOverlapMs: Long = 250L,
-): Map<LearningSubtitleCue, String> {
-    if (targetCues.isEmpty() || sourceCues.isEmpty()) return translations
-    val consumedTargets = pairs.mapTo(mutableSetOf()) { it.targetCue }
-    val result = translations.toMutableMap()
-    val orderedSources = sourceCues.sortedBy { it.startTimeMs }
-    targetCues.filter { it !in consumedTargets }
-        .sortedBy { it.startTimeMs }
-        .forEach { target ->
-            val duration = target.endTimeMs - target.startTimeMs
-            if (duration <= 0L) return@forEach
-            val overlaps = orderedSources.map { source ->
-                source to (minOf(source.endTimeMs, target.endTimeMs) -
-                    maxOf(source.startTimeMs, target.startTimeMs))
-            }
-            val hosts = overlaps.filter { (_, overlap) ->
-                overlap >= minOverlapMs &&
-                    overlap.toDouble() >= duration.toDouble() * minInsideRatio
-            }
-            if (hosts.size != 1) return@forEach
-            val host = hosts.single().first
-            val outsideMax = overlaps.filter { it.first != host }
-                .maxOfOrNull { it.second } ?: 0L
-            if (outsideMax.toDouble() > duration.toDouble() * maxOutsideRatio) {
-                return@forEach
-            }
-            val existing = result[host]
-            result[host] = if (existing.isNullOrBlank()) {
-                target.text.trim()
-            } else {
-                existing.trimEnd() + "\n" + target.text.trim()
-            }
-        }
-    return result
-}
-
-/**
- * How many dialogue units a source cue carries: dash-led dialogue lines when
- * present, otherwise sentence-ending punctuation groups, at least 1, at most
- * 3. Used as the claim budget for sequential absorption — a two-line source
- * cue legitimately owns two target cues.
- */
-internal fun dialogueUnitCount(rawText: String): Int {
-    val lines = rawText.split(Regex("\\r\\n|\\n|\\\\N"))
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-    if (lines.isEmpty()) return 1
-    val dashLines = lines.count {
-        it.startsWith("-") || it.startsWith("—") || it.startsWith("–")
-    }
-    val sentences = lines.sumOf { line -> Regex("[.!?…]+").findAll(line).count() }
-    return maxOf(if (dashLines > 0) dashLines else 1, sentences).coerceIn(1, 3)
-}
-
-/**
- * Repairs the cascade the overlap-greedy one-to-one matcher leaves behind
- * when a target cue is long or slightly shifted: it can overlap the NEXT
- * source cue more than its own, win that source, and push every following
- * target one cue down the sequence. Walking the sources in time order, a
- * source that owns fewer targets than its dialogue-unit count may claim the
- * next target in sequence whose start falls inside its span — taking it from
- * a later source if necessary (never from an earlier one). Sequence order is
- * the signal overlap cannot provide: subtitle tracks do not reorder lines.
- */
-internal fun absorbSequentialTargetCues(
-    pairs: List<SubtitleCuePair>,
-    sourceCues: List<LearningSubtitleCue>,
-    targetCues: List<LearningSubtitleCue>,
-    leadInToleranceMs: Long = 250L,
-): List<SubtitleCuePair> {
-    if (pairs.isEmpty() || sourceCues.isEmpty() || targetCues.isEmpty()) return pairs
-    val result = pairs.toMutableList()
-    val orderedTargets = targetCues.sortedBy { it.startTimeMs }
-    sourceCues.sortedBy { it.startTimeMs }.forEach { source ->
-        val budget = dialogueUnitCount(source.text)
-        while (true) {
-            val mine = result.filter { it.sourceCue === source }
-            if (mine.size >= budget) break
-            val claimedStarts = mine.mapNotNull { pair ->
-                orderedTargets.firstOrNull { it === pair.targetCue }?.startTimeMs
-            }
-            val lastClaimedStart = claimedStarts.maxOrNull()
-            val firstClaimedStart = claimedStarts.minOrNull()
-            // Prefer the next target in sequence after the last claimed one;
-            // fall back to an unclaimed target starting inside the span just
-            // before the first claimed one (the greedy matcher may have
-            // handed this source a later target and stranded the earlier).
-            val candidate = orderedTargets.firstOrNull { target ->
-                (lastClaimedStart == null || target.startTimeMs > lastClaimedStart) &&
-                    target.startTimeMs >= source.startTimeMs - leadInToleranceMs &&
-                    target.startTimeMs < source.endTimeMs &&
-                    mine.none { it.targetCue === target }
-            } ?: orderedTargets.lastOrNull { target ->
-                firstClaimedStart != null && target.startTimeMs < firstClaimedStart &&
-                    target.startTimeMs >= source.startTimeMs - leadInToleranceMs &&
-                    target.startTimeMs < source.endTimeMs &&
-                    mine.none { it.targetCue === target }
-            } ?: break
-            val existing = result.firstOrNull { it.targetCue === candidate }
-            if (existing != null) {
-                val owner = existing.sourceCue
-                if (owner === source || owner.startTimeMs <= source.startTimeMs) break
-                result.remove(existing)
-            }
-            result += SubtitleCuePair(sourceCue = source, targetCue = candidate)
-        }
-    }
-    return result.sortedBy { it.sourceCue.startTimeMs }
 }
