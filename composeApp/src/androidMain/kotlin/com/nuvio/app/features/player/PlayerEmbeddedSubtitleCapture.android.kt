@@ -305,10 +305,14 @@ internal object PlayerEmbeddedSubtitleCapture {
             target.endTimeMs >= poolStartMs - 1_500L && target.startTimeMs <= poolEndMs + 1_500L
         }
         if (pool.isEmpty() || nearbyTargets.isEmpty()) return sourceCues
-        val translationBySourceKey = pairSubtitleCuesOneToOne(pool, nearbyTargets)
-            .associate { pair ->
-                "${pair.sourceCue.startTimeMs}|${pair.sourceCue.endTimeMs}|${pair.sourceCue.text}" to
-                    pair.targetCue.text.trim()
+        val pairs = pairSubtitleCuesOneToOne(pool, nearbyTargets)
+        // A target cue spanning several source cues (two dialogue lines merged
+        // into one target cue) is split at sentence boundaries so its later
+        // sentences land on the later source cues instead of all piling onto
+        // the first one.
+        val translationBySourceKey = redistributeSpanningTargetCues(pairs, pool)
+            .entries.associate { (source, text) ->
+                "${source.startTimeMs}|${source.endTimeMs}|${source.text}" to text
             }
         return sourceCues.map { source ->
             if (!source.translationText.isNullOrBlank()) return@map source

@@ -96,3 +96,64 @@ internal fun pairSubtitleCuesOneToOne(
     }
     return pairs.sortedBy { it.sourceCue.startTimeMs }
 }
+
+/**
+ * Splits a target cue's text into sentence segments: line breaks first, then
+ * sentence-ending punctuation. Returns one segment when the text cannot be
+ * split safely, so callers can require an exact segment count before using it.
+ */
+internal fun splitTargetCueSegments(rawText: String): List<String> {
+    val byLine = rawText.split(Regex("\\r\\n|\\n|\\\\N"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (byLine.size >= 2) return byLine
+    val single = byLine.singleOrNull() ?: rawText.trim()
+    if (single.isEmpty()) return emptyList()
+    val bySentence = single.split(Regex("(?<=[。！？；!?])"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    return if (bySentence.size >= 2) bySentence else listOf(single)
+}
+
+/**
+ * Post-processes one-to-one pairs for target cues that span several source
+ * cues (subtitle tracks often merge two dialogue lines into one target cue).
+ * When such a target also substantially covers neighbouring source cues that
+ * received no target of their own, and its text splits into exactly as many
+ * sentence segments as the source cues it covers, the segments are
+ * redistributed in time order instead of leaving the whole text on the first
+ * source cue. Conservative by design: any ambiguity (segment count mismatch,
+ * a covered source already owning another target) leaves the pairs untouched.
+ */
+internal fun redistributeSpanningTargetCues(
+    pairs: List<SubtitleCuePair>,
+    sourceCues: List<LearningSubtitleCue>,
+    minOverlapMs: Long = 500L,
+    minSourceCoverage: Double = 0.4,
+): Map<LearningSubtitleCue, String> {
+    val result = mutableMapOf<LearningSubtitleCue, String>()
+    pairs.forEach { pair -> result[pair.sourceCue] = pair.targetCue.text.trim() }
+    if (pairs.isEmpty() || sourceCues.isEmpty()) return result
+    val orderedSources = sourceCues.sortedBy { it.startTimeMs }
+    val claimed = pairs.mapTo(mutableSetOf()) { it.sourceCue }
+    pairs.sortedBy { it.sourceCue.startTimeMs }.forEach { pair ->
+        val target = pair.targetCue
+        val covered = orderedSources.filter { source ->
+            val overlap = minOf(source.endTimeMs, target.endTimeMs) -
+                maxOf(source.startTimeMs, target.startTimeMs)
+            val duration = source.endTimeMs - source.startTimeMs
+            overlap >= minOverlapMs && duration > 0L &&
+                overlap.toDouble() >= duration.toDouble() * minSourceCoverage
+        }
+        if (covered.size < 2 || pair.sourceCue !in covered) return@forEach
+        // Never steal text from a source cue that already owns another target.
+        if (covered.any { it != pair.sourceCue && it in claimed }) return@forEach
+        val segments = splitTargetCueSegments(target.text)
+        if (segments.size != covered.size) return@forEach
+        covered.forEachIndexed { index, source ->
+            result[source] = segments[index]
+            claimed += source
+        }
+    }
+    return result
+}
