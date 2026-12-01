@@ -128,8 +128,9 @@ internal fun splitTargetCueSegments(rawText: String): List<String> {
 internal fun redistributeSpanningTargetCues(
     pairs: List<SubtitleCuePair>,
     sourceCues: List<LearningSubtitleCue>,
-    minOverlapMs: Long = 500L,
-    minSourceCoverage: Double = 0.4,
+    minOverlapMs: Long = 250L,
+    minSourceCoverage: Double = 0.3,
+    maxAdjacencyGapMs: Long = 500L,
 ): Map<LearningSubtitleCue, String> {
     val result = mutableMapOf<LearningSubtitleCue, String>()
     pairs.forEach { pair -> result[pair.sourceCue] = pair.targetCue.text.trim() }
@@ -145,12 +146,41 @@ internal fun redistributeSpanningTargetCues(
             overlap >= minOverlapMs && duration > 0L &&
                 overlap.toDouble() >= duration.toDouble() * minSourceCoverage
         }
-        if (covered.size < 2 || pair.sourceCue !in covered) return@forEach
+        if (covered.isEmpty() || pair.sourceCue !in covered) return@forEach
         // Never steal text from a source cue that already owns another target.
         if (covered.any { it != pair.sourceCue && it in claimed }) return@forEach
         val segments = splitTargetCueSegments(target.text)
-        if (segments.size != covered.size) return@forEach
-        covered.forEachIndexed { index, source ->
+        var effectiveCovered = covered
+        if (segments.size == covered.size + 1) {
+            // Adjacency rescue: the target carries one more segment than the
+            // sources it measurably covers. If exactly one unpaired immediate
+            // neighbour sits within the gap tolerance without overlapping the
+            // target, it almost certainly owns the extra segment (e.g. a short
+            // shouted name right before the covered cue). Ambiguity — zero or
+            // two qualifying neighbours — leaves the split untouched.
+            val firstIndex = orderedSources.indexOf(covered.first())
+            val lastIndex = orderedSources.indexOf(covered.last())
+            val neighbours = listOfNotNull(
+                orderedSources.getOrNull(firstIndex - 1),
+                orderedSources.getOrNull(lastIndex + 1),
+            ).filter { neighbour ->
+                neighbour !in claimed && run {
+                    val gap = when {
+                        neighbour.endTimeMs <= target.startTimeMs ->
+                            target.startTimeMs - neighbour.endTimeMs
+                        neighbour.startTimeMs >= target.endTimeMs ->
+                            neighbour.startTimeMs - target.endTimeMs
+                        else -> -1L
+                    }
+                    gap in 0..maxAdjacencyGapMs
+                }
+            }
+            if (neighbours.size == 1) {
+                effectiveCovered = (covered + neighbours.single()).sortedBy { it.startTimeMs }
+            }
+        }
+        if (segments.size != effectiveCovered.size) return@forEach
+        effectiveCovered.forEachIndexed { index, source ->
             result[source] = segments[index]
             claimed += source
         }
