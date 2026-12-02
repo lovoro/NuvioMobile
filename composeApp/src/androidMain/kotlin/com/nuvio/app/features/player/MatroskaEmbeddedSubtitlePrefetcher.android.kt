@@ -353,7 +353,11 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     }
                 }
                 // PGS step 2 (bitmap target): decode the target bitmap track from the same
-                // Cluster and pair image-to-image with the same settle-window rules.
+                // Cluster and pair image-to-image. Unlike the text pipeline, pairs are
+                // published as soon as both bitmaps are decoded: both tracks live in the
+                // same Clusters, so the counterpart is already here or arrives with the
+                // next Cluster, and the settle window only made the Chinese trail minutes
+                // behind the English (which is published immediately above).
                 if (isPgsTarget && pgsTargetDecoder != null && pgsTargetSessionDir != null && targetTrack != null) {
                     val targetBlocks = MatroskaPgsBlockReader.parseCluster(
                         cluster,
@@ -373,16 +377,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                         availableImages,
                         availableTargets,
                         allowNearestFallback = false,
-                    ).filter { pair ->
-                        val settleStartMs = (minOf(pair.sourceCue.startTimeMs, pair.targetCue.startTimeMs) -
-                            PAIRING_LOOKBACK_MS).coerceAtLeast(0L)
-                        val settleEndMs = maxOf(pair.sourceCue.endTimeMs, pair.targetCue.endTimeMs) +
-                            PAIRING_LOOKAHEAD_MS
-                        pendingPositions.none { (cueTime, _) ->
-                            val pendingTimeMs = ticksToMs(cueTime, scale)
-                            pendingTimeMs in settleStartMs..settleEndMs
-                        }
-                    }
+                    )
                     if (readyPairs.isNotEmpty()) {
                         val translated = readyPairs.map { pair ->
                             val sourcePath = pair.sourceCue.imagePath
