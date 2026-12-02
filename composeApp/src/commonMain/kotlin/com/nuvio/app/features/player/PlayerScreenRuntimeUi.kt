@@ -1437,6 +1437,7 @@ private fun LearningSubtitlePanel(
     val displayLineIndex = scrollTargetIndex.takeIf { cues.isNotEmpty() && (isLiveCapture || timelineCoversPosition) }
     val listState = rememberLazyListState()
     var scrollAnchorCueKey by remember { mutableStateOf<String?>(null) }
+    var scrollAnchorStartMs by remember { mutableStateOf<Long?>(null) }
     val controlScope = rememberCoroutineScope()
     var repeatCurrentCue by remember { mutableStateOf(false) }
     var repeatDelayMs by remember { mutableStateOf(1_000L) }
@@ -1474,6 +1475,7 @@ private fun LearningSubtitlePanel(
 
         if (cues.isEmpty()) {
             scrollAnchorCueKey = null
+            scrollAnchorStartMs = null
             if (isLiveCapture && (isSeek || pendingLiveSeekPositionMs != null)) pendingLiveSeekPositionMs = targetPositionMs
             return@LaunchedEffect
         }
@@ -1498,7 +1500,18 @@ private fun LearningSubtitlePanel(
         if (targetCue == null) return@LaunchedEffect
         val targetKey = "${targetCue.startTimeMs}-${targetCue.endTimeMs}-${targetCue.text}"
         if (targetKey != scrollAnchorCueKey || isSeek) {
+            // While earlier cues are still being published out of order, the computed
+            // target can fall behind the cue the list already rests on (the finder
+            // falls back to the newest loaded cue when the playback position is not
+            // covered yet). Auto-follow must never drag the list backwards for that;
+            // only an actual seek may move it back. The anchor is left untouched so
+            // the playback cue re-wins as soon as it is the target again.
+            val anchorStartMs = scrollAnchorStartMs
+            if (!isSeek && anchorStartMs != null && targetCue.startTimeMs < anchorStartMs) {
+                return@LaunchedEffect
+            }
             scrollAnchorCueKey = targetKey
+            scrollAnchorStartMs = targetCue.startTimeMs
             listState.scrollToItem(targetIndex.coerceIn(0, cues.lastIndex))
         }
     }
