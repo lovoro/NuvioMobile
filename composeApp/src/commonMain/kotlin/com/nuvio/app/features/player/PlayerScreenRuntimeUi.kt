@@ -57,8 +57,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1638,12 +1636,14 @@ private fun LearningSubtitlePanel(
                             )
                         }
                         if (cue.imagePath != null) {
-                            // Bitmap (PGS) cue: the subtitle exists only as an image. Its
-                            // colours are inverted at render time (white text becomes
-                            // black, the dark outline becomes white and disappears), so it
-                            // reads as dark text directly on the white card.
+                            // Bitmap (PGS) cue: the subtitle exists only as an image authored
+                            // for dark video, so it is presented on a dark plate in the card.
                             Box(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF101216))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AsyncImage(
@@ -1668,7 +1668,6 @@ private fun LearningSubtitlePanel(
                                         Modifier.fillMaxWidth()
                                     },
                                     contentScale = ContentScale.FillWidth,
-                                    colorFilter = pgsInvertedColorFilter,
                                 )
                             }
                         }
@@ -1975,19 +1974,3 @@ private fun formatLearningSubtitleTime(positionMs: Long): String {
     val seconds = totalSeconds % 60L
     return "${minutes}:${seconds.toString().padStart(2, '0')}"
 }
-
-/**
- * Inverts a bitmap subtitle's RGB while keeping its alpha: white glyphs become black,
- * black outlines become white (invisible on the white card), and anti-aliased edges keep
- * their alpha gradient. Coloured subtitles change hue (yellow becomes blue, etc.).
- */
-private val pgsInvertedColorFilter = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -1f, 0f, 0f, 0f, 255f,
-            0f, -1f, 0f, 0f, 255f,
-            0f, 0f, -1f, 0f, 255f,
-            0f, 0f, 0f, 1f, 0f,
-        ),
-    ),
-)
