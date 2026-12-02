@@ -38,6 +38,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
     private const val PAIRING_LOOKBACK_MS = 5 * 1000L
     private const val PAIRING_LOOKAHEAD_MS = 2 * 1000L
     private const val PGS_CODEC_ID = "S_HDMV/PGS"
+    private const val VOBSUB_CODEC_ID = "S_VOBSUB"
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
@@ -139,12 +140,24 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         }
         val isPgsSource = selectedTrack in pgsTracks
         val pgsZlibCompressed = pgsTracks[selectedTrack] == true
-        if (sourceTrackInfo == null && !isPgsSource) {
+        // Second image channel: a selected S_VOBSUB (DVD bitmap) track likewise has no
+        // text; it joins the same image pipeline with its own decoder.
+        val vobSubTracks = if (sourceTrackInfo == null && pgsImageDirectory != null) {
+            parseVobSubTrackInfos(tracksBytes, trackNumbers)
+        } else {
+            emptyMap()
+        }
+        val isVobSubSource = selectedTrack in vobSubTracks
+        val isImageSource = isPgsSource || isVobSubSource
+        if (sourceTrackInfo == null && !isImageSource) {
             Log.w(TAG, "Failed at step 3: selected TrackNumber=" + selectedTrack + " is not a supported text track")
             return LoadResult(emptyList(), false)
         }
         if (isPgsSource) {
             Log.i(TAG, "Selected track=" + selectedTrack + " is a PGS bitmap track; using the image extraction channel")
+        }
+        if (isVobSubSource) {
+            Log.i(TAG, "Selected track=" + selectedTrack + " is a VobSub bitmap track; using the image extraction channel")
         }
         val targetTrackInfo = targetTrack?.let(trackInfos::get)
         val scale = top.firstOrNull { it.id == ID_INFO }?.let {
@@ -180,8 +193,13 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // PGS image channel state (unused unless isPgsSource): one decoder per extraction and
         // a deterministic per-source directory so repeat visits reuse the same PNG paths.
         val pgsDecoder = if (isPgsSource) PgsSubtitleDecoder() else null
+        val vobSubDecoder = if (isVobSubSource) {
+            VobSubSubtitleDecoder(VobSubIdx.parse(vobSubTracks[selectedTrack]?.idxText))
+        } else {
+            null
+        }
         val pgsImageCues = mutableListOf<LearningSubtitleCue>()
-        val pgsSessionDir = if (isPgsSource && pgsImageDirectory != null) {
+        val pgsSessionDir = if (isImageSource && pgsImageDirectory != null) {
             File(pgsImageDirectory, pgsSessionKey(url, selectedTrack)).apply { mkdirs() }
         } else {
             null
@@ -197,14 +215,26 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         var pgsTargetTraditionalDecision: Boolean? = null
         // PGS step 2 (bitmap target): when the configured target track is itself PGS, it is
         // decoded with a second decoder and paired image-to-image by the same rules.
-        val isPgsTarget = isPgsSource && targetTrack != null &&
+        val isPgsTarget = isImageSource && targetTrack != null &&
             targetTrack in pgsTracks && targetTrackInfo == null
-        val pgsTargetZlibCompressed = targetTrack?.let { pgsTracks[it] } == true && isPgsTarget
+        val isVobSubTarget = isImageSource && targetTrack != null &&
+            targetTrack in vobSubTracks && targetTrackInfo == null
+        val isImageTarget = isPgsTarget || isVobSubTarget
+        val imageTargetZlibCompressed = when {
+            isPgsTarget -> targetTrack?.let { pgsTracks[it] } == true
+            isVobSubTarget -> vobSubTracks[targetTrack]?.zlibCompressed == true
+            else -> false
+        }
         val pgsTargetDecoder = if (isPgsTarget) PgsSubtitleDecoder() else null
+        val vobSubTargetDecoder = if (isVobSubTarget) {
+            VobSubSubtitleDecoder(VobSubIdx.parse(vobSubTracks[targetTrack]?.idxText))
+        } else {
+            null
+        }
         val pgsTargetImageCues = mutableListOf<LearningSubtitleCue>()
         val pgsConsumedTargetImagePaths = mutableSetOf<String>()
         val pgsTranslationImages = mutableMapOf<String, LearningSubtitleCue>()
-        val pgsTargetSessionDir = if (isPgsTarget && pgsImageDirectory != null && targetTrack != null) {
+        val pgsTargetSessionDir = if (isImageTarget && pgsImageDirectory != null && targetTrack != null) {
             File(pgsImageDirectory, pgsSessionKey(url, targetTrack)).apply { mkdirs() }
         } else {
             null
@@ -266,9 +296,18 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             // image cues. The text pipeline below is left untouched and is skipped only for a
             // PGS selection; a configured text target track is paired onto the image cues
             // inside this branch (step 2).
-            if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
-                val pgsBlocks = MatroskaPgsBlockReader.parseCluster(cluster, selectedTrack, scale, pgsZlibCompressed)
-                val decoded = pgsBlocks.flatMap { block -> pgsDecoder.addBlock(block) }
+            if (isImageSource && (pgsDecoder != null || vobSubDecoder != null) && pgsSessionDir != null) {
+                val imageBlocks = MatroskaPgsBlockReader.parseCluster(
+                    cluster,
+                    selectedTrack,
+                    scale,
+                    if (isPgsSource) pgsZlibCompressed else vobSubTracks[selectedTrack]?.zlibCompressed == true,
+                )
+                val decoded = when {
+                    pgsDecoder != null -> imageBlocks.flatMap { block -> pgsDecoder.addBlock(block) }
+                    vobSubDecoder != null -> imageBlocks.flatMap { block -> vobSubDecoder.addBlock(block) }
+                    else -> emptyList()
+                }
                 val batch = writePgsImageCues(decoded, pgsSessionDir)
                 if (batch.isNotEmpty()) {
                     pgsImageCues += batch
@@ -358,14 +397,18 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                 // same Clusters, so the counterpart is already here or arrives with the
                 // next Cluster, and the settle window only made the Chinese trail minutes
                 // behind the English (which is published immediately above).
-                if (isPgsTarget && pgsTargetDecoder != null && pgsTargetSessionDir != null && targetTrack != null) {
+                if (isImageTarget && (pgsTargetDecoder != null || vobSubTargetDecoder != null) && pgsTargetSessionDir != null && targetTrack != null) {
                     val targetBlocks = MatroskaPgsBlockReader.parseCluster(
                         cluster,
                         targetTrack,
                         scale,
-                        pgsTargetZlibCompressed,
+                        imageTargetZlibCompressed,
                     )
-                    val targetDecoded = targetBlocks.flatMap { block -> pgsTargetDecoder.addBlock(block) }
+                    val targetDecoded = when {
+                        pgsTargetDecoder != null -> targetBlocks.flatMap { block -> pgsTargetDecoder.addBlock(block) }
+                        vobSubTargetDecoder != null -> targetBlocks.flatMap { block -> vobSubTargetDecoder.addBlock(block) }
+                        else -> emptyList()
+                    }
                     val targetBatch = writePgsImageCues(targetDecoded, pgsTargetSessionDir)
                     if (targetBatch.isNotEmpty()) {
                         pgsTargetImageCues += targetBatch
@@ -492,8 +535,14 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // PGS image channel result: flush the decoder's final display and return the image
         // cues. Overlapping Cluster indexes can feed the same display twice, so collapse by
         // start time (identical displays also share one PNG path).
-        if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
-            val tail = writePgsImageCues(pgsDecoder.finish(), pgsSessionDir)
+        if (isImageSource && (pgsDecoder != null || vobSubDecoder != null) && pgsSessionDir != null) {
+            // Only the PGS decoder is stateful across blocks and can hold a final
+            // unflushed display; a VobSub packet is a complete display on its own.
+            val tail = if (pgsDecoder != null) {
+                writePgsImageCues(pgsDecoder.finish(), pgsSessionDir)
+            } else {
+                emptyList()
+            }
             if (tail.isNotEmpty()) {
                 pgsImageCues += tail
                 withContext(Dispatchers.Main.immediate) { onPartialCues(tail, false) }
@@ -534,8 +583,12 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             }
             // PGS step 2 (bitmap target) final pass: flush the target decoder and pair
             // whatever is left, nearest fallback allowed like the other final passes.
-            if (isPgsTarget && pgsTargetDecoder != null && pgsTargetSessionDir != null) {
-                val targetTail = writePgsImageCues(pgsTargetDecoder.finish(), pgsTargetSessionDir)
+            if (isImageTarget && (pgsTargetDecoder != null || vobSubTargetDecoder != null) && pgsTargetSessionDir != null) {
+                val targetTail = if (pgsTargetDecoder != null) {
+                    writePgsImageCues(pgsTargetDecoder.finish(), pgsTargetSessionDir)
+                } else {
+                    emptyList()
+                }
                 if (targetTail.isNotEmpty()) {
                     pgsTargetImageCues += targetTail
                 }
@@ -574,7 +627,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     }
                     result
                 }
-            Log.i(TAG, "PGS extraction finished: imageCues=" + uniquePgsCues.size + ", complete=" + complete)
+            Log.i(TAG, "Image extraction finished: imageCues=" + uniquePgsCues.size + ", complete=" + complete)
             return LoadResult(cues = uniquePgsCues, isComplete = complete)
         }
         // The same cue can be exposed by neighboring/overlapping Cluster indexes with
@@ -681,6 +734,38 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             }
             if (number in wanted && type == 0x11L && codec == PGS_CODEC_ID) {
                 result[number] = zlibCompressed
+            }
+        }
+        return result
+    }
+
+    /** Tracks among [wanted] whose codec is S_VOBSUB, with their CodecPrivate (.idx text,
+     * which carries the palette and frame size) and zlib-compression flag. Kept separate
+     * from [parseTracks] for the same reason as [parsePgsTrackNumbers]. */
+    private fun parseVobSubTrackInfos(
+        bytes: ByteArray,
+        wanted: Set<Int>,
+    ): Map<Int, VobSubTrackInfo> {
+        val root = readElement(bytes, 0) ?: return emptyMap()
+        if (root.id != ID_TRACKS) return emptyMap()
+        val result = mutableMapOf<Int, VobSubTrackInfo>()
+        for (entry in children(bytes, root.data, root.end).filter { it.id == ID_TRACK_ENTRY }) {
+            var number = 0
+            var type = 0L
+            var codec = ""
+            var codecPrivateText: String? = null
+            var zlibCompressed = false
+            for (child in children(bytes, entry.data, entry.end)) {
+                when (child.id) {
+                    ID_TRACK_NUMBER -> number = unsigned(bytes, child).toInt()
+                    ID_TRACK_TYPE -> type = unsigned(bytes, child)
+                    ID_CODEC_ID -> codec = utf8(bytes, child)
+                    ID_CODEC_PRIVATE -> codecPrivateText = utf8(bytes, child)
+                    ID_CONTENT_ENCODINGS -> zlibCompressed = hasZlibContentCompression(bytes, child)
+                }
+            }
+            if (number in wanted && type == 0x11L && codec == VOBSUB_CODEC_ID) {
+                result[number] = VobSubTrackInfo(codecPrivateText, zlibCompressed)
             }
         }
         return result
