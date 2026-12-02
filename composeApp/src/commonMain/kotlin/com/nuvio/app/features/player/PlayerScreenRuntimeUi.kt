@@ -1638,6 +1638,8 @@ private fun LearningSubtitlePanel(
                         if (cue.imagePath != null) {
                             // Bitmap (PGS) cue: the subtitle exists only as an image authored
                             // for dark video, so it is presented on a dark plate in the card.
+                            // The bitmap translation (when the target track is itself PGS)
+                            // shares the same plate, stacked under the source image.
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1646,39 +1648,31 @@ private fun LearningSubtitlePanel(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AsyncImage(
-                                    model = cue.imagePath,
-                                    contentDescription = null,
-                                    modifier = imageCueProportionalModifier(
-                                        cue.imageWidthPx,
-                                        cue.imageHeightPx,
-                                        cue.imageCanvasWidthPx,
-                                    ),
-                                    contentScale = ContentScale.FillWidth,
-                                )
-                            }
-                        }
-                        if (cue.translationImagePath != null) {
-                            // Bitmap translation (the target track is itself PGS): shown
-                            // under the source image on the same kind of dark plate.
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF101216))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AsyncImage(
-                                    model = cue.translationImagePath,
-                                    contentDescription = null,
-                                    modifier = imageCueProportionalModifier(
-                                        cue.translationImageWidthPx,
-                                        cue.translationImageHeightPx,
-                                        cue.translationImageCanvasWidthPx,
-                                    ),
-                                    contentScale = ContentScale.FillWidth,
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    AsyncImage(
+                                        model = cue.imagePath,
+                                        contentDescription = null,
+                                        modifier = imageCueProportionalModifier(
+                                            cue.imageWidthPx,
+                                            cue.imageHeightPx,
+                                            cue.imageCanvasWidthPx,
+                                        ),
+                                        contentScale = ContentScale.FillWidth,
+                                    )
+                                    if (cue.translationImagePath != null) {
+                                        Spacer(Modifier.height(6.dp))
+                                        AsyncImage(
+                                            model = cue.translationImagePath,
+                                            contentDescription = null,
+                                            modifier = imageCueProportionalModifier(
+                                                cue.translationImageWidthPx,
+                                                cue.translationImageHeightPx,
+                                                cue.translationImageCanvasWidthPx,
+                                            ),
+                                            contentScale = ContentScale.FillWidth,
+                                        )
+                                    }
+                                }
                             }
                         }
                         var sourceTextOffset = 0
@@ -1996,7 +1990,11 @@ private fun imageCueProportionalModifier(
     canvasWidthPx: Int,
 ): Modifier = if (canvasWidthPx > 0 && widthPx > 0 && heightPx > 0) {
     Modifier
-        .fillMaxWidth((widthPx.toFloat() / canvasWidthPx.toFloat()).coerceIn(0.2f, 1f))
+        // True canvas-relative scale with no lower clamp, like the official player
+        // compositing the bitmap onto the video: short lines stay narrow instead of
+        // being inflated to a minimum width, so every cue's glyphs render at the
+        // same size.
+        .fillMaxWidth((widthPx.toFloat() / canvasWidthPx.toFloat()).coerceAtMost(1f))
         .aspectRatio(widthPx.toFloat() / heightPx.toFloat())
 } else {
     Modifier.fillMaxWidth()
