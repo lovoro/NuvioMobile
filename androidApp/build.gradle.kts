@@ -49,6 +49,9 @@ val requestedTaskNames = gradle.startParameter.taskNames.map { it.substringAfter
 val buildsReleaseApks = requestedTaskNames.any {
     it.startsWith("assemble", ignoreCase = true) && it.endsWith("Release", ignoreCase = true)
 }
+val requestedAndroidAbi = providers.gradleProperty("nuvio.android.abi").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
 
 android {
     namespace = "com.nuvio.android"
@@ -73,6 +76,8 @@ android {
         versionCode = releaseAppVersionCode
         versionName = releaseAppVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Optional single-ABI APK for device-specific debug builds.
+        requestedAndroidAbi?.let { abi -> ndk { abiFilters += abi } }
     }
 
     flavorDimensions += "distribution"
