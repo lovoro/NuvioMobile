@@ -35,8 +35,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.nuvio.app.features.streams.redactedForLogs
+import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import androidx.lifecycle.LifecycleEventObserver
@@ -48,6 +54,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
@@ -94,6 +101,7 @@ import `is`.xyz.mpv.Utils
 import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -118,6 +126,7 @@ private class PlaybackDiagnostics {
 @Composable
 actual fun PlatformPlayerSurface(
     sourceUrl: String,
+    stableCacheIdentity: String?,
     sourceAudioUrl: String?,
     sourceHeaders: Map<String, String>,
     sourceResponseHeaders: Map<String, String>,
@@ -142,6 +151,7 @@ actual fun PlatformPlayerSurface(
     }
     val playerSourceKey = listOf(
         sourceUrl,
+        stableCacheIdentity.orEmpty(),
         sourceAudioUrl.orEmpty(),
         sanitizePlaybackHeaders(sourceHeaders),
         sanitizePlaybackResponseHeaders(sourceResponseHeaders),
@@ -157,6 +167,7 @@ actual fun PlatformPlayerSurface(
     when (activeEngine) {
         ResolvedAndroidPlaybackEngine.ExoPlayer -> ExoPlayerSurface(
             sourceUrl = sourceUrl,
+            stableCacheIdentity = stableCacheIdentity,
             sourceAudioUrl = sourceAudioUrl,
             sourceHeaders = sourceHeaders,
             sourceResponseHeaders = sourceResponseHeaders,
@@ -216,6 +227,7 @@ private fun AndroidPlaybackEngine.initialAndroidEngine(): ResolvedAndroidPlaybac
 @Composable
 private fun ExoPlayerSurface(
     sourceUrl: String,
+    stableCacheIdentity: String?,
     sourceAudioUrl: String?,
     sourceHeaders: Map<String, String>,
     sourceResponseHeaders: Map<String, String>,
@@ -234,6 +246,7 @@ private fun ExoPlayerSurface(
     onError: (String?) -> Unit,
 ) {
     val context = LocalContext.current
+    PlayerEmbeddedSubtitleCache.initialize(context)
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnSnapshot = rememberUpdatedState(onSnapshot)
     val latestOnError = rememberUpdatedState(onError)
@@ -249,6 +262,9 @@ private fun ExoPlayerSurface(
     val sanitizedSourceHeaders = remember(sourceHeaders) {
         sanitizePlaybackHeaders(sourceHeaders)
     }
+    PlayerEmbeddedSubtitleCapture.configureSource(
+        PlayerEmbeddedSubtitleCache.videoIdentity(sourceUrl, sanitizedSourceHeaders, stableCacheIdentity),
+    )
     val sanitizedSourceResponseHeaders = remember(sourceResponseHeaders) {
         sanitizePlaybackResponseHeaders(sourceResponseHeaders)
     }
@@ -283,6 +299,7 @@ private fun ExoPlayerSurface(
     // Read by the playback thread's audio sink; every rebuilt player picks up the current gain.
     val audioAmplificationDb = remember { AtomicInteger(AUDIO_AMPLIFICATION_MIN_DB) }
     val centerMixLevelDb = remember { AtomicInteger(0) }
+    val learningInternalSubtitleSelected = remember(playerSourceKey) { AtomicBoolean(false) }
     // Starts at the saved level so the first audio of the session already has it.
     val nightMode = remember { AtomicReference(playerSettings.nightMode) }
     // The current player's FFmpeg audio renderer, for center mix changes during playback.
@@ -419,6 +436,15 @@ private fun ExoPlayerSurface(
         }
     }
 
+    // Hold live subtitle callbacks while checking the complete local cache. A cache hit
+    // replaces the live stream with one complete list; a miss replays the buffered callbacks.
+    val embeddedSubtitleCacheLookupPending = remember(playerSourceKey) { AtomicBoolean(false) }
+    val embeddedSubtitleCacheRestored = remember(playerSourceKey) { AtomicBoolean(false) }
+    val embeddedSubtitleLiveCueBuffer = remember(playerSourceKey) {
+        mutableListOf<Pair<Long, List<String>>>()
+    }
+    val embeddedSubtitleLiveCueBufferLock = remember(playerSourceKey) { Any() }
+
     val exoPlayer = remember(
         sourceUrl,
         sourceAudioUrl,
@@ -468,12 +494,77 @@ private fun ExoPlayerSurface(
                 latestExternalSubtitleMimeType.value == MimeTypes.TEXT_VTT
             },
             shouldStripSdhProvider = { currentSubtitleStyle.stripSdh },
+            captureLearningCues = { cues, presentationTimeUs ->
+                if (PlayerSettingsRepository.uiState.value.englishLearningEnabled &&
+                    learningInternalSubtitleSelected.get() &&
+                    !PlayerEmbeddedSubtitleCapture.hasSelectedTrackCues() &&
+                    !embeddedSubtitleCacheRestored.get() &&
+                    sidecarControllerRef?.isSidecarActive() != true
+                ) {
+                    // CueGroup.presentationTimeUs is the renderer's media-time position for
+                    // this subtitle update. Use it as the live cue timestamp instead of the
+                    // player's callback-time playhead, which may already have advanced.
+                    // Zero is a valid timestamp for subtitles beginning at the start of media.
+                    // Only legacy TextOutput callbacks lack a presentation timestamp.
+                    val activePlayer = playerViewRef?.player
+                    // Media3 CueGroup.presentationTimeUs is PERIOD-relative, not window-relative.
+                    // Convert it to the player's full media-item timeline before storing cues.
+                    val periodOffsetUs = activePlayer?.let { player ->
+                        val timeline = player.currentTimeline
+                        val periodIndex = player.currentPeriodIndex
+                        if (!timeline.isEmpty && periodIndex != C.INDEX_UNSET) {
+                            timeline.getPeriod(periodIndex, Timeline.Period()).positionInWindowUs
+                        } else {
+                            0L
+                        }
+                    } ?: 0L
+                    val cuePositionMs = if (
+                        presentationTimeUs != C.TIME_UNSET && presentationTimeUs >= 0L
+                    ) {
+                        ((presentationTimeUs + periodOffsetUs).coerceAtLeast(0L)) / 1_000L
+                    } else {
+                        activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                    }
+                    val texts = cues.mapNotNull { it.text?.toString() }
+                    if (texts.isNotEmpty()) {
+                        Log.i(
+                            "NuvioSubtitleTime",
+                            "liveCue periodTimeUs=$presentationTimeUs periodOffsetUs=$periodOffsetUs " +
+                                "normalizedMs=$cuePositionMs playerMs=${activePlayer?.currentPosition ?: -1L} " +
+                                "text=${texts.first().take(100)}",
+                        )
+                    }
+                    synchronized(embeddedSubtitleLiveCueBufferLock) {
+                        if (embeddedSubtitleCacheLookupPending.get()) {
+                            if (texts.isNotEmpty()) embeddedSubtitleLiveCueBuffer += cuePositionMs to texts
+                        } else {
+                            PlayerLearningSubtitleState.captureLiveCueGroup(
+                                texts = texts,
+                                positionMs = cuePositionMs,
+                            )
+                            PlayerEmbeddedSubtitleCapture.captureLiveSourceCueGroup(
+                                texts = texts,
+                                positionMs = cuePositionMs,
+                            )
+                        }
+                    }
+                }
+            },
             presentCues = { cues ->
                 val format = playerViewRef?.player?.currentTracks?.groups
                     ?.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                     ?.getTrackFormat(0)
-                if (sidecarControllerRef?.isSidecarActive() == true) emptyList()
-                else subtitlePresenter.present(cues, format?.sampleMimeType != MimeTypes.TEXT_SSA && format?.codecs != MimeTypes.TEXT_SSA)
+                if (
+                    PlayerSettingsRepository.uiState.value.englishLearningEnabled ||
+                    sidecarControllerRef?.isSidecarActive() == true
+                ) {
+                    emptyList()
+                } else {
+                    subtitlePresenter.present(
+                        cues,
+                        format?.sampleMimeType != MimeTypes.TEXT_SSA && format?.codecs != MimeTypes.TEXT_SSA,
+                    )
+                }
             },
             videoBoundsFractionProvider = {
                 playerViewRef?.videoBoundsFraction(latestVideoAspectRatio.value)
@@ -571,7 +662,8 @@ private fun ExoPlayerSurface(
             val mediaSourceFactory = DefaultMediaSourceFactory(
                 dataSourceFactory,
                 extractorsFactory,
-            )
+            ).setSubtitleParserFactory(PlayerEmbeddedSubtitleCapture.createParserFactory())
+                .experimentalParseSubtitlesDuringExtraction(true)
 
             playerBuilder
                 .setRenderersFactory(renderersFactory)
@@ -660,6 +752,458 @@ private fun ExoPlayerSurface(
     val pendingSubtitleTrackIndex = remember { mutableListOf<Int>() }
     val pendingAudioTrackSelection = remember { mutableListOf<TrackSelectionSnapshot>() }
     var subtitleSelectionJob by remember { mutableStateOf<Job?>(null) }
+    var learningSubtitleLoadJob by remember { mutableStateOf<Job?>(null) }
+    var selectedLearningSubtitleFormat by remember { mutableStateOf<Format?>(null) }
+    var learningSubtitlePrefetchStartedForTrack by remember { mutableStateOf(false) }
+    var learningSubtitleSelectionUrl by remember { mutableStateOf<String?>(null) }
+    var learningSubtitlePrefetchTrackKey by remember(playerSourceKey) { mutableStateOf<String?>(null) }
+    var learningSubtitleSelectionGeneration by remember(playerSourceKey) { mutableStateOf(0L) }
+    fun findSubtitleLanguageForLearning(url: String): Pair<String, String> {
+        // Addon subtitles are grouped by language in the subtitle picker. Read the
+        // language from that original top-level item instead of trying to infer it
+        // from the URL passed into the Sidecar loader.
+        val addonSubtitle = SubtitleRepository.addonSubtitles.value.firstOrNull { it.url == url }
+        if (addonSubtitle != null) {
+            return addonSubtitle.language to "AddonSubtitle.language（字幕列表原始条目）"
+        }
+
+        val streamSubtitle = externalSubtitles.firstOrNull { it.url == url }
+            ?: externalSubtitles.firstOrNull { candidate ->
+                runCatching {
+                    Uri.decode(candidate.url.substringBefore('#')) == Uri.decode(url.substringBefore('#'))
+                }.getOrDefault(false)
+            }
+        if (streamSubtitle != null) {
+            return streamSubtitle.language to "StreamSubtitle.language"
+        }
+
+        return "" to "字幕列表中未找到原始条目"
+    }
+    fun finishEmbeddedSubtitleCacheLookup(useCachedTrack: Boolean) {
+        synchronized(embeddedSubtitleLiveCueBufferLock) {
+            if (useCachedTrack) {
+                embeddedSubtitleCacheRestored.set(true)
+                embeddedSubtitleLiveCueBuffer.clear()
+            } else {
+                embeddedSubtitleCacheRestored.set(false)
+                embeddedSubtitleLiveCueBuffer.forEach { (positionMs, texts) ->
+                    PlayerLearningSubtitleState.captureLiveCueGroup(
+                        texts = texts,
+                        positionMs = positionMs,
+                    )
+                    PlayerEmbeddedSubtitleCapture.captureLiveSourceCueGroup(
+                        texts = texts,
+                        positionMs = positionMs,
+                    )
+                }
+                embeddedSubtitleLiveCueBuffer.clear()
+            }
+            embeddedSubtitleCacheLookupPending.set(false)
+        }
+    }
+
+    // Both automatic language-based selection and manual selection use this single entry point.
+    // Media3 may report the same selected track repeatedly; do not restart its scan.
+    fun startEmbeddedSubtitlePrefetch(format: Format?) {
+        if (format == null) return
+        selectedLearningSubtitleFormat = format
+        val trackKey = listOf(
+            format.id.orEmpty(),
+            format.sampleMimeType.orEmpty(),
+            format.language.orEmpty(),
+            format.label?.toString().orEmpty(),
+            format.codecs.orEmpty(),
+        ).joinToString("|")
+        val sameTrack = learningSubtitlePrefetchTrackKey == trackKey
+        if (!sameTrack) {
+            learningSubtitleLoadJob?.cancel()
+            learningSubtitlePrefetchTrackKey = trackKey
+            learningSubtitlePrefetchStartedForTrack = false
+            learningSubtitleSelectionGeneration += 1L
+        }
+        val selectionGeneration = learningSubtitleSelectionGeneration
+        if (!sameTrack) PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+        // Matroska TrackNumber is stable across player recreation; Format label/language/codecs
+        // are presentation metadata and must not fragment the persistent cache identity.
+        val cacheTrackKey = format.id?.toIntOrNull()
+            ?.let { "matroska-track:$it" }
+            ?: "track:${format.id.orEmpty()}|${format.sampleMimeType.orEmpty()}"
+        val cacheKey = PlayerEmbeddedSubtitleCache.cacheKey(sourceUrl, sanitizedSourceHeaders, cacheTrackKey, stableCacheIdentity)
+        if (!sameTrack || !PlayerLearningSubtitleState.hasManualTranslationAction) {
+            PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
+                if (learningSubtitleSelectionGeneration != selectionGeneration || learningSubtitlePrefetchTrackKey != trackKey || learningSubtitleSelectionUrl != null || selectedExternalSubtitleMimeType != null) emptyList()
+                else {
+                    val translated = DoubleSubtitlesLocalTranslator.translate(context, cacheKey, selectedCues, priorityPositionMs = priorityPositionMs, requiredSourceLanguage = format.language.orEmpty(), onBatchTranslated = { batch ->
+                        if (learningSubtitleSelectionGeneration == selectionGeneration && learningSubtitlePrefetchTrackKey == trackKey && learningSubtitleSelectionUrl == null && selectedExternalSubtitleMimeType == null) onBatchTranslated(batch)
+                    })
+                    if (learningSubtitleSelectionGeneration == selectionGeneration && learningSubtitlePrefetchTrackKey == trackKey && learningSubtitleSelectionUrl == null && selectedExternalSubtitleMimeType == null) translated else emptyList()
+                }
+            }
+        }
+        if (sameTrack && learningSubtitlePrefetchStartedForTrack) {
+            Log.d(TAG, "Embedded subtitle prefetch already started for track=${format.id}; keeping current job and refreshing manual translation action")
+            return
+        }
+        val bilingualMergeEnabled = PlayerSettingsRepository.uiState.value.bilingualSubtitleMergeEnabled
+        if (!bilingualMergeEnabled) {
+            Log.i(TAG, "Bilingual merge disabled; loading selected embedded source subtitle for learning list")
+            PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
+        }
+        learningSubtitlePrefetchStartedForTrack = true
+        val selectedTrackNumber = format.id?.toIntOrNull()
+        if (selectedTrackNumber == null) {
+            Log.w(TAG, "Skipping Matroska extraction: embedded track has no numeric TrackNumber (format.id=${format.id}); manual translation remains available for captured cues")
+            coroutineScope.launch {
+                val blockedMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(
+                    context, format.language.orEmpty()
+                )
+                if (
+                    learningSubtitleSelectionGeneration == selectionGeneration &&
+                    learningSubtitlePrefetchTrackKey == trackKey
+                ) PlayerLearningSubtitleState.updateManualTranslationEnabled(blockedMessage == null, blockedMessage)
+            }
+            return
+        }
+
+        synchronized(embeddedSubtitleLiveCueBufferLock) {
+            embeddedSubtitleLiveCueBuffer.clear()
+            embeddedSubtitleCacheRestored.set(false)
+            embeddedSubtitleCacheLookupPending.set(true)
+        }
+        Log.d(TAG, "Starting embedded subtitle prefetch for track=$selectedTrackNumber")
+        learningSubtitleLoadJob = coroutineScope.launch {
+            val configuredPair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
+            val sourceLanguageMatches = configuredPair != null &&
+                DoubleSubtitlesLocalTranslator.isSourceLanguageAllowed(context, format.language.orEmpty())
+            val manualTranslationBlockMessage = when {
+                configuredPair == null -> "未检测到有效插件，请检查插件配置。"
+                !sourceLanguageMatches -> "当前字幕语言与插件配置的源语言不一致，无需翻译。"
+                else -> null
+            }
+            if (
+                learningSubtitleSelectionGeneration == selectionGeneration &&
+                learningSubtitlePrefetchTrackKey == trackKey
+            ) PlayerLearningSubtitleState.updateManualTranslationEnabled(
+                manualTranslationBlockMessage == null,
+                manualTranslationBlockMessage,
+            )
+            // The addon configuration remains authoritative whenever it is available.
+            // Only when no valid pair can be read do we derive the pair locally:
+            // selected embedded source subtitle must match the currently selected audio,
+            // and the native target is the device's first preferred language.
+            val languagePair = configuredPair?.takeIf { sourceLanguageMatches } ?: if (configuredPair == null) {
+                val selectedAudioLanguage = exoPlayer.currentTracks.groups.asSequence()
+                    .filter { it.type == C.TRACK_TYPE_AUDIO }
+                    .flatMap { group ->
+                        (0 until group.length).asSequence()
+                            .filter(group::isTrackSelected)
+                            .map { group.getTrackFormat(it).language.orEmpty() }
+                    }
+                    .firstOrNull { language ->
+                        language.isNotBlank() && !language.equals("und", ignoreCase = true) &&
+                            !language.equals("unknown", ignoreCase = true)
+                    }
+                val deviceTargetLanguage = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull()
+                val fallbackPair = if (
+                    selectedAudioLanguage != null &&
+                    deviceTargetLanguage != null &&
+                    SubtitleLanguageMatching.trackMatchesLanguage(
+                        name = format.label?.toString(),
+                        language = format.language,
+                        trackId = format.id,
+                        target = selectedAudioLanguage,
+                    )
+                ) {
+                    selectedAudioLanguage to deviceTargetLanguage
+                } else {
+                    null
+                }
+                if (fallbackPair != null) {
+                    Log.i(
+                        TAG,
+                        "Double Subtitles language config unavailable; using local language pair " +
+                            "source=${fallbackPair.first} target=${fallbackPair.second}",
+                    )
+                } else {
+                    Log.w(
+                        TAG,
+                        "Double Subtitles language config unavailable and local fallback could not be resolved: " +
+                            "audio=$selectedAudioLanguage subtitle=${format.language}/${format.label} device=$deviceTargetLanguage",
+                    )
+                }
+                fallbackPair
+            } else {
+                null
+            }
+
+            suspend fun loadSourceOnly() {
+                PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
+                val cachedSourceCues = runCatching { PlayerEmbeddedSubtitleCache.read(cacheKey) }.getOrNull()
+                if (!cachedSourceCues.isNullOrEmpty()) PlayerLearningSubtitleState.update(cachedSourceCues)
+                val sourceExtraction = MatroskaEmbeddedSubtitlePrefetcher.load(
+                    url = sourceUrl,
+                    headers = sanitizedSourceHeaders,
+                    selectedTrackNumber = selectedTrackNumber,
+                    targetTrackNumber = null,
+                    targetLanguage = null,
+                    currentPositionMs = { exoPlayer.currentPosition },
+                    onPartialCues = { partialCues, _ ->
+                        if (partialCues.isNotEmpty() &&
+                            learningSubtitleSelectionGeneration == selectionGeneration &&
+                            learningSubtitlePrefetchTrackKey == trackKey &&
+                            learningSubtitleSelectionUrl == null &&
+                            selectedExternalSubtitleMimeType == null
+                        ) PlayerLearningSubtitleState.mergePrefetched(partialCues)
+                    },
+                )
+                if (learningSubtitleSelectionGeneration != selectionGeneration ||
+                    learningSubtitlePrefetchTrackKey != trackKey ||
+                    learningSubtitleSelectionUrl != null ||
+                    selectedExternalSubtitleMimeType != null
+                ) return
+                if (sourceExtraction.cues.isNotEmpty()) {
+                    if (sourceExtraction.isComplete) {
+                        PlayerEmbeddedSubtitleCache.write(cacheKey, sourceExtraction.cues)
+                        PlayerLearningSubtitleState.update(sourceExtraction.cues)
+                    } else {
+                        PlayerLearningSubtitleState.mergePrefetched(sourceExtraction.cues)
+                        Log.w(TAG, "Embedded source subtitle extraction incomplete; kept ${sourceExtraction.cues.size} cues")
+                    }
+                } else if (cachedSourceCues.isNullOrEmpty()) {
+                    Log.w(TAG, "Embedded source-only extraction returned no cues for selected track=$selectedTrackNumber")
+                }
+            }
+
+            if (!bilingualMergeEnabled || languagePair == null) {
+                Log.i(TAG, "Loading embedded source-only subtitle; bilingual merge disabled or plugin/source language unmatched")
+                loadSourceOnly()
+                finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+                return@launch
+            }
+            // Suppress source-only output while locating the configured native target track.
+            PlayerEmbeddedSubtitleCapture.beginTargetTrackLookup(languagePair.second)
+            // Inspect every subtitle format in every text group. Media3 can place multiple
+            // language tracks in one TrackGroup; checking only format 0 silently misses them.
+            val availableTextTracks = exoPlayer.currentTracks.groups.asSequence()
+                .filter { it.type == C.TRACK_TYPE_TEXT }
+                .flatMap { group ->
+                    (0 until group.length).asSequence().map(group::getTrackFormat)
+                }
+                .toList()
+            val rankedTargets = availableTextTracks.mapNotNull { candidate ->
+                val candidateTrackNumber = candidate.id?.toIntOrNull()
+                if (candidateTrackNumber == null ||
+                    candidateTrackNumber == selectedTrackNumber ||
+                    candidate == format
+                ) return@mapNotNull null
+                val rank = DoubleSubtitlesLocalTranslator.targetChineseTrackRank(
+                    configuredTarget = languagePair.second,
+                    trackLanguage = candidate.language,
+                    trackLabel = candidate.label?.toString(),
+                ) ?: return@mapNotNull null
+                Triple(rank, candidate, candidateTrackNumber)
+            }.sortedWith(
+                compareBy<Triple<Int, Format, Int>> { it.first }
+                    .thenBy { it.second.label?.toString().orEmpty().lowercase() }
+                    .thenBy { it.third },
+            )
+            rankedTargets.forEach { (rank, candidate, trackNumber) ->
+                Log.i(
+                    TAG,
+                    "Embedded target candidate: rank=$rank track=$trackNumber " +
+                        "language=${candidate.language} label=${candidate.label} " +
+                        "configuredTarget=${languagePair.second}",
+                )
+            }
+            val targetFormat = rankedTargets.firstOrNull()?.second
+            val targetTrackNumber = targetFormat?.id?.toIntOrNull()
+            if (targetTrackNumber == null) {
+                Log.i(TAG, "No embedded target track for configured language=${languagePair.second}; falling back to source-only subtitle")
+                loadSourceOnly()
+                finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+                return@launch
+            }
+            PlayerEmbeddedSubtitleCapture.setTargetTrack(targetFormat, languagePair.second)
+            if (
+                !isActive ||
+                learningSubtitleSelectionGeneration != selectionGeneration ||
+                learningSubtitlePrefetchTrackKey != trackKey ||
+                learningSubtitleSelectionUrl != null ||
+                selectedExternalSubtitleMimeType != null
+            ) {
+                if (learningSubtitleSelectionGeneration == selectionGeneration) {
+                    finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+                }
+                return@launch
+            }
+            val bilingualCacheKey = PlayerEmbeddedSubtitleCache.bilingualCacheKey(
+                url = sourceUrl,
+                headers = sanitizedSourceHeaders,
+                stableIdentity = stableCacheIdentity,
+                sourceTrackNumber = selectedTrackNumber,
+                targetTrackNumber = targetTrackNumber,
+                sourceLanguage = languagePair.first,
+                targetLanguage = languagePair.second,
+            )
+            PlayerLearningSubtitleState.updateCacheLoadingState(true)
+            val cachedBilingualCues = try {
+                PlayerEmbeddedSubtitleCache.readBilingual(bilingualCacheKey)
+            } catch (error: Throwable) {
+                if (learningSubtitleSelectionGeneration == selectionGeneration) {
+                    finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+                }
+                throw error
+            } finally {
+                PlayerLearningSubtitleState.updateCacheLoadingState(false)
+            }
+            if (!cachedBilingualCues.isNullOrEmpty()) {
+                val cacheComplete = PlayerEmbeddedSubtitleCache.isBilingualComplete(bilingualCacheKey)
+                Log.i(
+                    TAG,
+                    "Embedded bilingual cache ${if (cacheComplete) "hit" else "partial hit"}: sourceTrack=$selectedTrackNumber targetTrack=$targetTrackNumber cues=${cachedBilingualCues.size}",
+                )
+                PlayerLearningSubtitleState.update(cachedBilingualCues)
+                finishEmbeddedSubtitleCacheLookup(useCachedTrack = true)
+                if (cacheComplete) return@launch
+                Log.i(TAG, "Resuming embedded bilingual extraction from partial cache")
+            } else {
+                Log.i(TAG, "Embedded bilingual cache miss: sourceTrack=$selectedTrackNumber targetTrack=$targetTrackNumber")
+                finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+            }
+            Log.i(
+                TAG,
+                "Embedded bilingual track selection: configuredSource=${languagePair.first} " +
+                    "configuredTarget=${languagePair.second} sourceTrack=$selectedTrackNumber " +
+                    "targetTrack=$targetTrackNumber targetRank=${rankedTargets.firstOrNull()?.first} " +
+                    "availableTextTracks=${availableTextTracks.joinToString { "${it.id}:${it.language}:${it.label}" }}",
+            )
+            val extraction = coroutineScope {
+                val translationScope = this
+                // Preserve extraction priority while allowing two network batches at once.
+                // Semaphore acquisition is FIFO, so the near-playback batches stay ahead.
+                val translationSemaphore = Semaphore(2)
+                val translationJobs = mutableListOf<Job>()
+                val scheduledTranslationCueKeys = mutableSetOf<Pair<Long, String>>()
+                var cacheWriteJob: Job? = null
+                try {
+                    val result = MatroskaEmbeddedSubtitlePrefetcher.load(
+                        url = sourceUrl,
+                        headers = sanitizedSourceHeaders,
+                        selectedTrackNumber = selectedTrackNumber,
+                        targetTrackNumber = targetTrackNumber,
+                        targetLanguage = languagePair.second,
+                        currentPositionMs = { exoPlayer.currentPosition },
+                        onPartialCues = { partialCues, isPlaybackPriority ->
+                            if (
+                                partialCues.isNotEmpty() &&
+                                learningSubtitleSelectionGeneration == selectionGeneration &&
+                                learningSubtitlePrefetchTrackKey == trackKey &&
+                                learningSubtitleSelectionUrl == null &&
+                                selectedExternalSubtitleMimeType == null
+                            ) {
+                                // Reserve identities before launching work so overlapping Cluster
+                                // indexes cannot schedule the same cue more than once.
+                                val uniqueCues = synchronized(scheduledTranslationCueKeys) {
+                                    partialCues.filter { cue ->
+                                        // Overlapping Cluster windows may report the same cue with
+                                        // slightly different end timestamps. Use the same identity
+                                        // as the visible subtitle list so it is scheduled only once.
+                                        scheduledTranslationCueKeys.add(cue.startTimeMs to cue.text)
+                                    }
+                                }
+                                if (uniqueCues.isNotEmpty()) {
+                                    // Keep every extracted source cue, even when no target cue matched.
+                                    // An unmatched English line remains valid subtitle content.
+                                    if (uniqueCues.isNotEmpty()) {
+                                        PlayerLearningSubtitleState.mergePrefetched(uniqueCues)
+                                        val previousCacheWrite = cacheWriteJob
+                                        cacheWriteJob = translationScope.launch {
+                                            previousCacheWrite?.join()
+                                            if (
+                                                learningSubtitleSelectionGeneration == selectionGeneration &&
+                                                learningSubtitlePrefetchTrackKey == trackKey &&
+                                                learningSubtitleSelectionUrl == null &&
+                                                selectedExternalSubtitleMimeType == null
+                                            ) {
+                                                PlayerEmbeddedSubtitleCache.appendBilingual(bilingualCacheKey, uniqueCues)
+                                            }
+                                        }
+                                    }
+                                    Log.i(
+                                        TAG,
+                                        "Embedded bilingual merge result: extracted=${uniqueCues.size} matched=${uniqueCues.count { !it.translationText.isNullOrBlank() }} sourceTrack=$selectedTrackNumber targetTrack=$targetTrackNumber",
+                                    )
+                                    Log.d(
+                                        TAG,
+                                        "Embedded subtitle ${if (isPlaybackPriority) "playback-priority cue" else "background cue"} ready: cues=${uniqueCues.size}",
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    translationJobs.joinAll()
+                    cacheWriteJob?.join()
+                    result
+                } finally {
+                    if (translationJobs.isNotEmpty()) PlayerLearningSubtitleState.isTranslating = false
+                }
+            }
+            // A cancelled or superseded scan must never overwrite the currently selected track.
+            if (
+                learningSubtitleSelectionGeneration != selectionGeneration ||
+                learningSubtitlePrefetchTrackKey != trackKey ||
+                learningSubtitleSelectionUrl != null ||
+                selectedExternalSubtitleMimeType != null
+            ) {
+                return@launch
+            }
+            // Keep the full source-language timeline; translation is optional for each cue.
+            val extractedSourceCues = extraction.cues
+            if (extractedSourceCues.isNotEmpty()) {
+                if (extraction.isComplete) {
+                    PlayerEmbeddedSubtitleCache.writeBilingual(bilingualCacheKey, extractedSourceCues)
+                    PlayerLearningSubtitleState.update(extractedSourceCues)
+                } else {
+                    PlayerEmbeddedSubtitleCache.writeBilingual(bilingualCacheKey, extractedSourceCues, complete = false)
+                    PlayerLearningSubtitleState.mergePrefetched(extractedSourceCues)
+                    Log.w(TAG, "Embedded subtitle extraction incomplete; kept incremental bilingual cache (cues=${extractedSourceCues.size}, matched=${extractedSourceCues.count { !it.translationText.isNullOrBlank() }})")
+                }
+            } else {
+                Log.w(TAG, "Embedded subtitle extraction returned no cues for selected track=$selectedTrackNumber")
+            }
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        var previousMergeEnabled = PlayerSettingsRepository.uiState.value.bilingualSubtitleMergeEnabled
+        var previousAutoTranslateEnabled = PlayerSettingsRepository.uiState.value.automaticSubtitleTranslationEnabled
+        PlayerSettingsRepository.uiState.collect { settings ->
+            if (settings.bilingualSubtitleMergeEnabled != previousMergeEnabled) {
+                previousMergeEnabled = settings.bilingualSubtitleMergeEnabled
+                if (!settings.bilingualSubtitleMergeEnabled) {
+                    learningSubtitleLoadJob?.cancel()
+                    learningSubtitleSelectionGeneration += 1L
+                    learningSubtitlePrefetchTrackKey = null
+                    learningSubtitlePrefetchStartedForTrack = false
+                    PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
+                    PlayerLearningSubtitleState.clearTranslations()
+                    finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
+                    selectedLearningSubtitleFormat?.let(::startEmbeddedSubtitlePrefetch)
+                } else {
+                    selectedLearningSubtitleFormat?.let(::startEmbeddedSubtitlePrefetch)
+                }
+            }
+            if (settings.automaticSubtitleTranslationEnabled != previousAutoTranslateEnabled) {
+                previousAutoTranslateEnabled = settings.automaticSubtitleTranslationEnabled
+                if (settings.automaticSubtitleTranslationEnabled && settings.englishLearningEnabled &&
+                    sidecarControllerRef?.activeSidecarSubtitleKey != null
+                ) {
+                    PlayerLearningSubtitleState.translateManually(exoPlayer.currentPosition)
+                }
+            }
+        }
+    }
+
     val isInPip = rememberIsInPictureInPicture()
     // Player size outside PiP, so PiP subtitles keep the full-screen size relative to the video.
     var playerSizeOutsidePip by remember { mutableStateOf(IntSize.Zero) }
@@ -668,12 +1212,101 @@ private fun ExoPlayerSurface(
     )
 
     val sidecarController = remember(exoPlayer, coroutineScope) {
+        var sidecarLearningSelectionGeneration = 0L
+        var sidecarLearningSourceLanguage = ""
         SidecarSubtitleController(
             scope = coroutineScope,
             getPlayer = { exoPlayer },
             getSubtitleDelayMs = { latestSubtitleDelayMs.value },
             getAudioDelayUs = audioDelayUs::get,
-            presentCues = { cues -> subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA) },
+            presentCues = { cues ->
+                if (PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                    emptyList()
+                } else {
+                    subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA)
+                }
+            },
+            onLearningCues = { cues ->
+                val selectedUrl = sidecarControllerRef?.activeSidecarSubtitleKey
+                val selectionGeneration = sidecarLearningSelectionGeneration
+                val selectedSourceLanguage = sidecarLearningSourceLanguage
+                if (cues.isEmpty() || selectedUrl == null ||
+                    !PlayerSettingsRepository.uiState.value.englishLearningEnabled
+                ) {
+                    PlayerLearningSubtitleState.update(cues)
+                } else {
+                    coroutineScope.launch {
+                        val restored = DoubleSubtitlesLocalTranslator.restoreCachedTranslations(
+                            context,
+                            "external|$selectedUrl",
+                            cues,
+                            requiredSourceLanguage = selectedSourceLanguage,
+                        )
+                        // Keep manual translation disabled until the existing cache has been
+                        // restored. Otherwise a fast tap can start a second translation while
+                        // the initial cache restore is still publishing its results.
+                        val translationBlockMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(
+                            context,
+                            selectedSourceLanguage,
+                        )
+                        if (
+                            sidecarLearningSelectionGeneration == selectionGeneration &&
+                            sidecarControllerRef?.activeSidecarSubtitleKey == selectedUrl
+                        ) {
+                            PlayerLearningSubtitleState.update(restored)
+                            PlayerLearningSubtitleState.updateManualTranslationEnabled(
+                                translationBlockMessage == null,
+                                translationBlockMessage,
+                            )
+                            if (PlayerSettingsRepository.uiState.value.automaticSubtitleTranslationEnabled) {
+                                PlayerLearningSubtitleState.translateManually(exoPlayer.currentPosition)
+                            }
+                        }
+                    }
+                }
+            },
+            onLearningStatus = PlayerLearningSubtitleState::setStatus,
+            onLearningSubtitleSelected = { url ->
+                val generation = ++sidecarLearningSelectionGeneration
+                if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                    PlayerLearningSubtitleState.clear()
+                } else {
+                    val (selectedSubtitleLanguage, languageLookup) = findSubtitleLanguageForLearning(url)
+                    sidecarLearningSourceLanguage = selectedSubtitleLanguage
+                    PlayerLearningSubtitleState.beginLoading()
+                    PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+                    PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
+                        if (
+                            sidecarLearningSelectionGeneration != generation ||
+                            sidecarControllerRef?.activeSidecarSubtitleKey != url
+                        ) {
+                            emptyList()
+                        } else {
+                            val translated = DoubleSubtitlesLocalTranslator.translate(
+                                context,
+                                "external|$url",
+                                selectedCues,
+                                priorityPositionMs = priorityPositionMs,
+                                onBatchTranslated = { batch ->
+                                    if (
+                                        sidecarLearningSelectionGeneration == generation &&
+                                        sidecarControllerRef?.activeSidecarSubtitleKey == url
+                                    ) onBatchTranslated(batch)
+                                },
+                                requiredSourceLanguage = selectedSubtitleLanguage,
+                            )
+                            if (
+                                sidecarLearningSelectionGeneration == generation &&
+                                sidecarControllerRef?.activeSidecarSubtitleKey == url
+                            ) translated else emptyList()
+                        }
+                    }
+                }
+            },
+            onLearningSubtitleCleared = {
+                sidecarLearningSelectionGeneration += 1L
+                PlayerLearningSubtitleState.clear()
+            },
         ).also { sidecarControllerRef = it }
     }
 
@@ -891,6 +1524,37 @@ private fun ExoPlayerSurface(
                         exoPlayer.selectTrackByIndex(C.TRACK_TYPE_TEXT, idx)
                     }
                 }
+                if (
+                    PlayerSettingsRepository.uiState.value.englishLearningEnabled &&
+                    learningSubtitleSelectionUrl == null &&
+                    selectedExternalSubtitleMimeType == null &&
+                    sidecarControllerRef?.isSidecarActive() != true
+                ) {
+                    val selectedEmbeddedFormat = tracks.groups
+                        .asSequence()
+                        .filter { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                        .flatMap { group -> (0 until group.length).asSequence().filter(group::isTrackSelected).map(group::getTrackFormat) }
+                        .firstOrNull()
+                    if (selectedEmbeddedFormat != null) {
+                        // The player's default track selection does not pass through the manual
+                        // selectSubtitleTrack callback. Start learning capture as soon as the
+                        // initially selected embedded track becomes available.
+                        learningInternalSubtitleSelected.set(true)
+                        val subtitleName = selectedEmbeddedFormat.label?.toString()?.takeIf { it.isNotBlank() }
+                            ?: selectedEmbeddedFormat.language?.takeIf { it.isNotBlank() }
+                        if (PlayerLearningSubtitleState.status == LearningSubtitleStatus.NONE) {
+                            PlayerLearningSubtitleState.beginLiveCapture(subtitleName)
+                        }
+                        PlayerEmbeddedSubtitleCapture.selectTrack(selectedEmbeddedFormat) { exoPlayer.currentPosition }
+                        startEmbeddedSubtitlePrefetch(selectedEmbeddedFormat)
+                    } else {
+                        learningInternalSubtitleSelected.set(false)
+                        PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                        learningSubtitleLoadJob?.cancel()
+                        learningSubtitleLoadJob = null
+                        learningSubtitlePrefetchTrackKey = null
+                    }
+                }
                 // Trigger player rebuild with video effects when ASS track becomes selected
                 // and render mode is VIDEO_EFFECT.
                 if (!videoEffectsNeeded && useLibass && libassRenderMode != "OVERLAY") {
@@ -953,6 +1617,18 @@ private fun ExoPlayerSurface(
             exoPlayer.removeAnalyticsListener(usenetStartupListener)
             playerViewRef?.keepScreenOn = false
             subtitleSelectionJob?.cancel()
+            learningSubtitleSelectionGeneration += 1L
+            learningSubtitleLoadJob?.cancel()
+            learningSubtitleLoadJob = null
+            learningSubtitlePrefetchTrackKey = null
+            learningSubtitleSelectionUrl = null
+            synchronized(embeddedSubtitleLiveCueBufferLock) {
+                embeddedSubtitleCacheLookupPending.set(false)
+                embeddedSubtitleCacheRestored.set(false)
+                embeddedSubtitleLiveCueBuffer.clear()
+            }
+            PlayerEmbeddedSubtitleCapture.reset()
+            PlayerLearningSubtitleState.clear()
             sidecarController.stopSidecarAddonSubtitle(clearView = true)
         }
     }
@@ -1114,15 +1790,121 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun selectSubtitleTrack(index: Int) {
-                    Log.d(TAG, "selectSubtitleTrack: index=$index")
+                    // The subtitle picker reports the selected external MIME type immediately
+                    // before this callback. Preserve it across the selection reset below; otherwise
+                    // the external track is misclassified as an embedded track and its translation
+                    // action is never registered.
+                    val requestedExternalMimeType = selectedExternalSubtitleMimeType
+                    Log.d(TAG, "selectSubtitleTrack: index=$index externalMime=$requestedExternalMimeType")
+                    // Addon/sidecar subtitles are selected through setSubtitleUri(), not through
+                    // ExoPlayer's embedded-track index. ExoPlayer can report index=-1 while the
+                    // sidecar is active (its native text track is intentionally disabled). Do not
+                    // let that callback cancel the sidecar's learning parse or translation action.
+                    if (learningSubtitleSelectionUrl != null) {
+                        // The subtitle selector can emit embedded-track callbacks while an addon
+                        // subtitle is active. The addon source is managed by setSubtitleUri(); only
+                        // explicit clear/switch callbacks clear learningSubtitleSelectionUrl first.
+                        Log.d(TAG, "selectSubtitleTrack: preserving active external subtitle learning state (index=$index)")
+                        if (index < 0) {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        }
+                        return
+                    }
+                    learningSubtitleLoadJob?.cancel()
+                    learningSubtitleLoadJob = null
+                    learningSubtitlePrefetchTrackKey = null
+                    learningSubtitleSelectionUrl = null
+                    selectedExternalSubtitleMimeType = requestedExternalMimeType
+                    learningInternalSubtitleSelected.set(
+                        index >= 0 &&
+                            requestedExternalMimeType == null &&
+                            PlayerSettingsRepository.uiState.value.englishLearningEnabled
+                    )
+                    PlayerLearningSubtitleState.clear()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     if (index < 0) {
+                        PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                        learningInternalSubtitleSelected.set(false)
                         Log.d(TAG, "selectSubtitleTrack: disabling text tracks")
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                             .buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                             .build()
                         return
+                    }
+                    if (PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                        val selectedFormat = exoPlayer.currentTracks.groups
+                            .asSequence()
+                            .filter { it.type == C.TRACK_TYPE_TEXT }
+                            .flatMap { group -> (0 until group.length).asSequence().map(group::getTrackFormat) }
+                            .elementAtOrNull(index)
+                        val subtitleName = selectedFormat?.label?.toString()?.takeIf { it.isNotBlank() }
+                            ?: selectedFormat?.language?.takeIf { it.isNotBlank() }
+                        PlayerLearningSubtitleState.beginLiveCapture(subtitleName)
+                        if (requestedExternalMimeType == null && selectedFormat != null) {
+                            PlayerEmbeddedSubtitleCapture.selectTrack(selectedFormat) { exoPlayer.currentPosition }
+                            startEmbeddedSubtitlePrefetch(selectedFormat)
+                        } else {
+                            PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                            // ExoPlayer external subtitle tracks do not always expose a Format
+                            // or deliver the MIME callback before the selector callback. Their
+                            // live cues are still valid; register the action using the selected
+                            // track index, even when both metadata values are unavailable.
+                            val externalTrackKey = listOf(
+                                "exo-external",
+                                index.toString(),
+                                selectedFormat?.id.orEmpty(),
+                                selectedFormat?.sampleMimeType.orEmpty(),
+                                selectedFormat?.language.orEmpty(),
+                                selectedFormat?.label?.toString().orEmpty(),
+                                selectedExternalSubtitleMimeType.orEmpty(),
+                            ).joinToString("|")
+                            learningSubtitleSelectionGeneration += 1L
+                            val selectionGeneration = learningSubtitleSelectionGeneration
+                            val cacheKey = "external|$sourceUrl|$externalTrackKey"
+                            PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+                            coroutineScope.launch {
+                                val blockedMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(
+                                    context,
+                                    selectedFormat?.language.orEmpty(),
+                                )
+                                if (learningSubtitleSelectionGeneration == selectionGeneration) {
+                                    PlayerLearningSubtitleState.updateManualTranslationEnabled(
+                                        blockedMessage == null,
+                                        blockedMessage,
+                                    )
+                                }
+                            }
+                            PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
+                                if (
+                                    learningSubtitleSelectionGeneration != selectionGeneration ||
+                                    learningSubtitleSelectionUrl != null
+                                ) emptyList()
+                                else {
+                                    val translated = DoubleSubtitlesLocalTranslator.translate(
+                                        context,
+                                        cacheKey,
+                                        selectedCues,
+                                        priorityPositionMs = priorityPositionMs,
+                                        onBatchTranslated = { batch ->
+                                            if (
+                                                learningSubtitleSelectionGeneration == selectionGeneration &&
+                                                learningSubtitleSelectionUrl == null
+                                            ) onBatchTranslated(batch)
+                                        },
+                                        requiredSourceLanguage = selectedFormat?.language,
+                                    )
+                                    if (
+                                        learningSubtitleSelectionGeneration == selectionGeneration &&
+                                        learningSubtitleSelectionUrl == null
+                                    ) translated else emptyList()
+                                }
+                            }
+                            Log.d(TAG, "Registered manual translation for ExoPlayer external subtitle track")
+                        }
                     }
                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                         .buildUpon()
@@ -1135,13 +1917,89 @@ private fun ExoPlayerSurface(
 
                 override fun setSubtitleUri(url: String) {
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
+                    PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                    learningInternalSubtitleSelected.set(false)
                     subtitleSelectionJob?.cancel()
+                    learningSubtitleLoadJob?.cancel()
+                    learningSubtitleLoadJob = null
+                    learningSubtitlePrefetchTrackKey = null
+                    learningSubtitleSelectionUrl = url
+                    learningInternalSubtitleSelected.set(false)
+                    PlayerLearningSubtitleState.beginLoading()
+                    sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                    PlayerLearningSubtitleState.beginLoading()
+                    PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+                    val (selectedSubtitleLanguage, languageLookup) = findSubtitleLanguageForLearning(url)
+                    coroutineScope.launch {
+                        val blockedMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(
+                            context,
+                            selectedSubtitleLanguage,
+                        )
+                        if (learningSubtitleSelectionUrl == url) {
+                            PlayerLearningSubtitleState.updateManualTranslationEnabled(
+                                blockedMessage == null,
+                                blockedMessage,
+                            )
+                        }
+                    }
+                    val learningSubtitleHeaders = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
+                    PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
+                        if (learningSubtitleSelectionUrl != url) emptyList()
+                        else {
+                            val translated = DoubleSubtitlesLocalTranslator.translate(
+                                context,
+                                "external|$url",
+                                selectedCues,
+                                priorityPositionMs = priorityPositionMs,
+                                onBatchTranslated = { batch ->
+                                    if (learningSubtitleSelectionUrl == url) onBatchTranslated(batch)
+                                },
+                                requiredSourceLanguage = selectedSubtitleLanguage,
+                            )
+                            if (learningSubtitleSelectionUrl == url) translated else emptyList()
+                        }
+                    }
+                    learningSubtitleLoadJob = coroutineScope.launch {
+                        runCatching {
+                            val rawText = withContext(Dispatchers.IO) {
+                                httpGetTextWithHeaders(url = url, headers = learningSubtitleHeaders)
+                            }
+                            val parsed = withContext(Dispatchers.Default) {
+                                PlayerSubtitleCueParser.parse(rawText, url).map { cue ->
+                                    LearningSubtitleCue(
+                                        startTimeMs = cue.startTimeMs,
+                                        endTimeMs = cue.endTimeMs,
+                                        text = cue.text,
+                                    )
+                                }
+                            }
+                            if (learningSubtitleSelectionUrl == url) {
+                                if (parsed.isEmpty()) {
+                                    PlayerLearningSubtitleState.markUnsupported()
+                                } else {
+                                    val restored = DoubleSubtitlesLocalTranslator.restoreCachedTranslations(
+                                        context,
+                                        "external|$url",
+                                        parsed,
+                                        requiredSourceLanguage = selectedSubtitleLanguage,
+                                    )
+                                    if (learningSubtitleSelectionUrl == url) {
+                                        PlayerLearningSubtitleState.update(restored)
+                                    }
+                                }
+                            }
+                        }.onFailure { error ->
+                            if (learningSubtitleSelectionUrl == url) {
+                                PlayerLearningSubtitleState.markError()
+                            }
+                            Log.w(TAG, "Learning subtitle parse failed: ${error.message}")
+                        }
+                    }
                     if (sidecarController.canAttachAddonSubtitleViaSidecar(url, useLibass)) {
                         Log.d(TAG, "setSubtitleUri: using buffer-preserving sidecar for url=${url.redactedForLogs()}")
-                        val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
                         val attached = sidecarController.startSidecarAddonSubtitle(
                             url = url,
-                            headers = headers,
+                            headers = learningSubtitleHeaders,
                             useLibass = useLibass,
                         )
                         if (attached) {
@@ -1195,7 +2053,15 @@ private fun ExoPlayerSurface(
 
                 override fun clearExternalSubtitle() {
                     Log.d(TAG, "clearExternalSubtitle called")
+                    PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                    learningInternalSubtitleSelected.set(false)
                     subtitleSelectionJob?.cancel()
+                    learningSubtitleLoadJob?.cancel()
+                    learningSubtitleLoadJob = null
+                    learningSubtitlePrefetchTrackKey = null
+                    learningSubtitleSelectionUrl = null
+                    learningInternalSubtitleSelected.set(false)
+                    PlayerLearningSubtitleState.clear()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
@@ -1218,7 +2084,15 @@ private fun ExoPlayerSurface(
 
                 override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
                     Log.d(TAG, "clearExternalSubtitleAndSelect: trackIndex=$trackIndex")
+                    PlayerEmbeddedSubtitleCapture.selectTrack(null)
+                    learningInternalSubtitleSelected.set(false)
                     subtitleSelectionJob?.cancel()
+                    learningSubtitleLoadJob?.cancel()
+                    learningSubtitleLoadJob = null
+                    learningSubtitlePrefetchTrackKey = null
+                    learningSubtitleSelectionUrl = null
+                    learningInternalSubtitleSelected.set(false)
+                    PlayerLearningSubtitleState.clear()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
@@ -1538,7 +2412,7 @@ private fun LibmpvPlayerSurface(
                     MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                         if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
                             view.onFileLoaded()
-                            view.attachStartupSubtitles()
+                            view.attachStartupSubtitles(context, coroutineScope)
                         }
                         coroutineScope.launch(Dispatchers.Main.immediate) {
                             latestOnError.value(null)
@@ -1686,7 +2560,7 @@ private fun LibmpvPlayerSurface(
         val view = playerViewRef ?: return@LaunchedEffect
         onControllerReady(
             autoSyncCoordinator.wrap( // AutoSync hook
-                view.controller(context, nowPlayingController),
+                view.controller(context, nowPlayingController, coroutineScope),
                 view::replaceExternalSubtitle,
             ),
         )
@@ -1915,13 +2789,101 @@ private class NuvioLibmpvView(
         fileLoaded = true
     }
 
-    fun attachStartupSubtitles() {
+    fun attachStartupSubtitles(context: Context, scope: CoroutineScope) {
+        currentExternalSubtitles.firstOrNull()?.let { subtitle ->
+            prepareLearningSubtitle(subtitle.url, context, scope)
+        }
         executeMpv {
             currentExternalSubtitles.forEachIndexed { index, subtitle ->
                 val flag = if (index == 0) "auto" else "cached"
                 mpv.command("sub-add", subtitle.url.toMpvSource(), flag, subtitle.name ?: subtitle.language, subtitle.language)
             }
         }
+    }
+
+    private var learningSubtitleLoadJob: Job? = null
+    private var learningSubtitleSelectionUrl: String? = null
+    private var learningSubtitleGeneration = 0L
+
+    private fun prepareLearningSubtitle(url: String, context: Context, scope: CoroutineScope) {
+        if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) return
+        learningSubtitleLoadJob?.cancel()
+        learningSubtitleGeneration += 1L
+        val generation = learningSubtitleGeneration
+        learningSubtitleSelectionUrl = url
+        PlayerLearningSubtitleState.beginLoading()
+        PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+        val selectedSubtitleLanguage = currentExternalSubtitles.firstOrNull { it.url == url }?.language.orEmpty()
+        scope.launch {
+            val blockedMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(
+                context,
+                selectedSubtitleLanguage,
+            )
+            if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) {
+                PlayerLearningSubtitleState.updateManualTranslationEnabled(
+                    blockedMessage == null,
+                    blockedMessage,
+                )
+            }
+        }
+        val headers = currentExternalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
+        PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
+            if (learningSubtitleGeneration != generation || learningSubtitleSelectionUrl != url) emptyList()
+            else {
+                val translated = DoubleSubtitlesLocalTranslator.translate(
+                    context,
+                    "external|$url",
+                    selectedCues,
+                    priorityPositionMs = priorityPositionMs,
+                    onBatchTranslated = { batch ->
+                        if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) onBatchTranslated(batch)
+                    },
+                    requiredSourceLanguage = selectedSubtitleLanguage,
+                )
+                if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) translated else emptyList()
+            }
+        }
+        learningSubtitleLoadJob = scope.launch {
+            try {
+                val rawText = withContext(Dispatchers.IO) {
+                    httpGetTextWithHeaders(url = url, headers = headers)
+                }
+                val parsed = withContext(Dispatchers.Default) {
+                    PlayerSubtitleCueParser.parse(rawText, url).map { cue ->
+                        LearningSubtitleCue(cue.startTimeMs, cue.endTimeMs, cue.text)
+                    }
+                }
+                if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) {
+                    if (parsed.isEmpty()) PlayerLearningSubtitleState.markUnsupported()
+                    else {
+                        val restored = DoubleSubtitlesLocalTranslator.restoreCachedTranslations(
+                            context,
+                            "external|$url",
+                            parsed,
+                            requiredSourceLanguage = selectedSubtitleLanguage,
+                        )
+                        if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) {
+                            PlayerLearningSubtitleState.update(restored)
+                        }
+                    }
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) {
+                    PlayerLearningSubtitleState.markError()
+                }
+                Log.w(TAG, "libmpv learning subtitle parse failed: ${error.message}", error)
+            }
+        }
+    }
+
+    private fun clearLearningSubtitleSelection() {
+        learningSubtitleLoadJob?.cancel()
+        learningSubtitleLoadJob = null
+        learningSubtitleSelectionUrl = null
+        learningSubtitleGeneration += 1L
+        PlayerLearningSubtitleState.clear()
     }
 
     private fun String.toMpvSource(): String =
@@ -2053,6 +3015,7 @@ private class NuvioLibmpvView(
     fun controller(
         context: Context,
         nowPlayingController: AndroidPlayerNowPlayingController?,
+        coroutineScope: CoroutineScope,
     ): PlayerEngineController =
         object : PlayerEngineController {
             override val playbackEngine = AndroidPlaybackEngine.Libmpv
@@ -2146,10 +3109,12 @@ private class NuvioLibmpvView(
             }
 
             override fun setSubtitleUri(url: String) {
+                prepareLearningSubtitle(url, context, coroutineScope)
                 executeMpv { mpv.command("sub-add", url, "select") }
             }
 
             override fun clearExternalSubtitle() {
+                clearLearningSubtitleSelection()
                 executeMpv { mpv.setPropertyString("sid", "no") }
             }
 
@@ -3124,6 +4089,7 @@ private class SubtitleOffsetRenderersFactory(
     private val onFfmpegAudioRenderer: (FfmpegAudioRenderer?) -> Unit,
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
+    private val captureLearningCues: (List<Cue>, Long) -> Unit,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
 ) : DefaultRenderersFactory(context) {
@@ -3191,6 +4157,7 @@ private class SubtitleOffsetRenderersFactory(
             delegate = output,
             shouldNormalizeCuePositionProvider = shouldNormalizeCuePositionProvider,
             shouldStripSdhProvider = shouldStripSdhProvider,
+            captureLearningCues = captureLearningCues,
             presentCues = presentCues,
             videoBoundsFractionProvider = videoBoundsFractionProvider,
         )
@@ -3239,17 +4206,24 @@ private class CueNormalizingTextOutput(
     private val delegate: TextOutput,
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
+    private val captureLearningCues: (List<Cue>, Long) -> Unit,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
 ) : TextOutput {
     override fun onCues(cueGroup: CueGroup) {
         val processed = cueGroup.cues.mapNotNull(::processCue)
+        captureLearningCues(processed, cueGroup.presentationTimeUs)
         delegate.onCues(CueGroup(presentCues(processed), cueGroup.presentationTimeUs))
     }
 
     @Deprecated("Uses the deprecated Media3 callback for text outputs.")
     override fun onCues(cues: List<Cue>) {
-        delegate.onCues(presentCues(cues.mapNotNull(::processCue)))
+        // Legacy Media3 renderers may still deliver this callback. Capture these cues too;
+        // unlike CueGroup, the legacy callback has no presentation timestamp, so the
+        // capture callback falls back to the current ExoPlayer playhead position.
+        val processed = cues.mapNotNull(::processCue)
+        captureLearningCues(processed, C.TIME_UNSET)
+        delegate.onCues(presentCues(processed))
     }
 
     private fun processCue(cue: Cue): Cue? {
