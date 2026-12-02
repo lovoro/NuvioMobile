@@ -17,6 +17,11 @@ jobs:
   full-debug-build:
     name: Build fullDebug APK
     runs-on: ubuntu-latest
+    env:
+      # Official Nuvio client configuration required by Supabase authentication.
+      NUVIO_SUPABASE_URL: https://api.nuvio.tv
+      NUVIO_SUPABASE_ANON_KEY: sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
+      NUVIO_SUPABASE_FALLBACK_URL: ""
 
     steps:
       - name: Checkout
@@ -42,8 +47,14 @@ jobs:
             touch local.properties
           fi
 
-      - name: Build fullDebug APK
-        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
+      - name: Verify official account configuration
+        run: |
+          test -n "$NUVIO_SUPABASE_URL"
+          test -n "$NUVIO_SUPABASE_ANON_KEY"
+          echo "Official Nuvio Supabase configuration is present."
+
+      - name: Build arm64 fullDebug APK
+        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.android.abi=arm64-v8a -Pnuvio.ios.distribution=appstore --stacktrace
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
