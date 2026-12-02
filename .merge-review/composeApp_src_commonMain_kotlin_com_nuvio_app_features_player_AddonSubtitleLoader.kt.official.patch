@@ -1,0 +1,16 @@
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
+index 9a303891..b29df100 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
+@@ -146,10 +146,11 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
+                 getLanguageLabelForCode(language),
+                 request.addonName,
+             ),
+             addonName = request.addonName,
+             label = addonProvidedId?.takeIf { it != language && it != url },
++            title = obj.stringValue("label"),
+         )
+     }
+ }
+ 
+ private fun canonicalSubtitleType(type: String): String =
