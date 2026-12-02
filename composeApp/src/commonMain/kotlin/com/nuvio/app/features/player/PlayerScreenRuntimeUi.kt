@@ -91,6 +91,8 @@ import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.isIos
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -1632,6 +1634,25 @@ private fun LearningSubtitlePanel(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF9299A3),
                             )
+                        }
+                        if (cue.imagePath != null) {
+                            // Bitmap (PGS) cue: the subtitle exists only as an image authored
+                            // for dark video, so it is presented on a dark plate in the card.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF101216))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = cue.imagePath,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentScale = ContentScale.FillWidth,
+                                )
+                            }
                         }
                         var sourceTextOffset = 0
                         subtitleLines.forEachIndexed { lineIndex, subtitleLine ->

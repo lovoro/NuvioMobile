@@ -12,7 +12,10 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -34,6 +37,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
     private const val PRIORITY_AFTER_MS = 60 * 1000L
     private const val PAIRING_LOOKBACK_MS = 5 * 1000L
     private const val PAIRING_LOOKAHEAD_MS = 2 * 1000L
+    private const val PGS_CODEC_ID = "S_HDMV/PGS"
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
@@ -54,6 +58,9 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         targetLanguage: String? = null,
         currentPositionMs: () -> Long,
         onPartialCues: (List<LearningSubtitleCue>, Boolean) -> Unit,
+        // When set, a selected S_HDMV/PGS track is decoded into image cues whose PNG files are
+        // written under this directory. Null keeps the historical text-only behaviour.
+        pgsImageDirectory: File? = null,
     ): LoadResult {
         val isHttp = url.startsWith("http://", true) || url.startsWith("https://", true)
         if (selectedTrackNumber == null || selectedTrackNumber <= 0 || !isHttp) {
@@ -65,7 +72,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         return withContext(Dispatchers.IO) {
             val result = withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
                 try {
-                    loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues)
+                    loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
                 } catch (cancelled: CancellationException) {
                     Log.w(TAG, "Extraction cancelled")
                     throw cancelled
@@ -91,6 +98,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         targetLanguage: String?,
         currentPositionMs: () -> Long,
         onPartialCues: (List<LearningSubtitleCue>, Boolean) -> Unit,
+        pgsImageDirectory: File? = null,
     ): LoadResult {
         val budget = Budget()
         Log.d(TAG, "Step 1: requesting initial HTTP byte range")
@@ -119,9 +127,19 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         val trackNumbers = listOfNotNull(selectedTrack, targetTrack?.takeIf { it > 0 }).toSet()
         val trackInfos = parseTracks(tracksBytes, trackNumbers)
         Log.i(TAG, "Tracks parsed; requested=" + trackNumbers + ", matched=" + trackInfos.keys)
-        val sourceTrackInfo = trackInfos[selectedTrack] ?: run {
+        val sourceTrackInfo = trackInfos[selectedTrack]
+        // Additive PGS channel: a selected bitmap (S_HDMV/PGS) track has no text to extract, so
+        // it runs through the dedicated image pipeline below instead of the text pipeline. The
+        // text pipeline is only skipped when the selected track is PGS; every text selection
+        // keeps the exact historical behaviour.
+        val isPgsSource = sourceTrackInfo == null && pgsImageDirectory != null &&
+            selectedTrack in parsePgsTrackNumbers(tracksBytes, trackNumbers)
+        if (sourceTrackInfo == null && !isPgsSource) {
             Log.w(TAG, "Failed at step 3: selected TrackNumber=" + selectedTrack + " is not a supported text track")
             return LoadResult(emptyList(), false)
+        }
+        if (isPgsSource) {
+            Log.i(TAG, "Selected track=" + selectedTrack + " is a PGS bitmap track; using the image extraction channel")
         }
         val targetTrackInfo = targetTrack?.let(trackInfos::get)
         val scale = top.firstOrNull { it.id == ID_INFO }?.let {
@@ -153,6 +171,15 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         if (pendingPositions.isEmpty()) {
             Log.w(TAG, "Failed at step 4: Cues contain no usable Cluster positions")
             return LoadResult(emptyList(), false)
+        }
+        // PGS image channel state (unused unless isPgsSource): one decoder per extraction and
+        // a deterministic per-source directory so repeat visits reuse the same PNG paths.
+        val pgsDecoder = if (isPgsSource) PgsSubtitleDecoder() else null
+        val pgsImageCues = mutableListOf<LearningSubtitleCue>()
+        val pgsSessionDir = if (isPgsSource && pgsImageDirectory != null) {
+            File(pgsImageDirectory, pgsSessionKey(url, selectedTrack)).apply { mkdirs() }
+        } else {
+            null
         }
         val allSourceCues = mutableListOf<LearningSubtitleCue>()
         val allTargetCues = mutableListOf<LearningSubtitleCue>()
@@ -205,6 +232,21 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             val cluster = range(url, headers, absolute, totalSize, budget)
             if (cluster == null || cluster.size < totalSize) {
                 complete = false
+                continue
+            }
+            // PGS image channel: decode this Cluster's bitmap displays and publish them as
+            // image cues. The text pipeline below is left untouched and is skipped only for a
+            // PGS selection (a target text track, when configured, is paired in a later step).
+            if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
+                val pgsBlocks = MatroskaPgsBlockReader.parseCluster(cluster, selectedTrack, scale)
+                val decoded = pgsBlocks.flatMap { block -> pgsDecoder.addBlock(block) }
+                val batch = writePgsImageCues(decoded, pgsSessionDir)
+                if (batch.isNotEmpty()) {
+                    pgsImageCues += batch
+                    withContext(Dispatchers.Main.immediate) {
+                        onPartialCues(batch, isPlaybackPriorityCluster)
+                    }
+                }
                 continue
             }
             // One Cluster HTTP range serves both configured language tracks.
@@ -298,6 +340,21 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                 withContext(Dispatchers.Main.immediate) { onPartialCues(ready, isPlaybackPriorityCluster) }
             }
         }
+        // PGS image channel result: flush the decoder's final display and return the image
+        // cues. Overlapping Cluster indexes can feed the same display twice, so collapse by
+        // start time (identical displays also share one PNG path).
+        if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
+            val tail = writePgsImageCues(pgsDecoder.finish(), pgsSessionDir)
+            if (tail.isNotEmpty()) {
+                pgsImageCues += tail
+                withContext(Dispatchers.Main.immediate) { onPartialCues(tail, false) }
+            }
+            val uniquePgsCues = pgsImageCues
+                .distinctBy { it.startTimeMs }
+                .sortedBy { it.startTimeMs }
+            Log.i(TAG, "PGS extraction finished: imageCues=" + uniquePgsCues.size + ", complete=" + complete)
+            return LoadResult(cues = uniquePgsCues, isComplete = complete)
+        }
         // The same cue can be exposed by neighboring/overlapping Cluster indexes with
         // slightly shifted timestamps. Collapse only same-text cues whose intervals overlap
         // and whose start times are close; repeated dialogue at a later time stays separate.
@@ -375,6 +432,66 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             }
         }
         return result
+    }
+
+    /** Track numbers among [wanted] whose codec is S_HDMV/PGS (bitmap subtitles). Kept separate
+     * from [parseTracks], which intentionally only ever describes text tracks. */
+    private fun parsePgsTrackNumbers(
+        bytes: ByteArray,
+        wanted: Set<Int>,
+    ): Set<Int> {
+        val root = readElement(bytes, 0) ?: return emptySet()
+        if (root.id != ID_TRACKS) return emptySet()
+        val result = mutableSetOf<Int>()
+        for (entry in children(bytes, root.data, root.end).filter { it.id == ID_TRACK_ENTRY }) {
+            var number = 0
+            var type = 0L
+            var codec = ""
+            for (child in children(bytes, entry.data, entry.end)) {
+                when (child.id) {
+                    ID_TRACK_NUMBER -> number = unsigned(bytes, child).toInt()
+                    ID_TRACK_TYPE -> type = unsigned(bytes, child)
+                    ID_CODEC_ID -> codec = utf8(bytes, child)
+                }
+            }
+            if (number in wanted && type == 0x11L && codec == PGS_CODEC_ID) {
+                result += number
+            }
+        }
+        return result
+    }
+
+    /** Writes decoded PGS bitmaps as PNG files and wraps them as image learning cues. */
+    private fun writePgsImageCues(
+        decoded: List<PgsDecodedCue>,
+        directory: File,
+    ): List<LearningSubtitleCue> {
+        if (decoded.isEmpty()) return emptyList()
+        return decoded.mapNotNull { cue ->
+            val file = File(directory, "cue_" + cue.startTimeMs + ".png")
+            val written = runCatching {
+                FileOutputStream(file).use { output ->
+                    cue.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+                }
+            }.isSuccess && file.length() > 0L
+            cue.bitmap.recycle()
+            if (!written) {
+                null
+            } else {
+                LearningSubtitleCue(
+                    startTimeMs = cue.startTimeMs,
+                    endTimeMs = cue.endTimeMs,
+                    text = "",
+                    imagePath = "file://" + file.absolutePath,
+                )
+            }
+        }
+    }
+
+    private fun pgsSessionKey(url: String, trackNumber: Int): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((url + "|" + trackNumber).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(24)
     }
 
     private fun parseCuePositions(bytes: ByteArray): List<Pair<Long, Long>> {

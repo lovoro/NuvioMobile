@@ -55,6 +55,9 @@ data class LearningSubtitleCue(
     val endTimeMs: Long,
     val text: String,
     val translationText: String? = null,
+    // Bitmap-subtitle (PGS) cues carry no text; the decoded subtitle image is shown instead.
+    // Holds a file:// URI of the PNG written by the Matroska PGS extraction channel.
+    val imagePath: String? = null,
 ) {
     val displayText: String
         get() = listOfNotNull(
@@ -85,7 +88,7 @@ internal fun mergeLearningSubtitleCueLists(
             text = normalizeLearningSubtitleText(cue.text),
             translationText = cue.translationText?.let(::normalizeLearningSubtitleText),
         ) }
-        .filter { it.text.isNotBlank() && it.endTimeMs > it.startTimeMs }
+        .filter { (it.text.isNotBlank() || it.imagePath != null) && it.endTimeMs > it.startTimeMs }
         .sortedBy { it.startTimeMs }
         .toList()
     if (ordered.isEmpty()) return emptyList()
@@ -94,7 +97,10 @@ internal fun mergeLearningSubtitleCueLists(
     val byText = HashMap<String, MutableList<Int>>()
     val whitespace = Regex("\\s+")
     ordered.forEach { cue ->
-        val normalizedText = cue.text.trim().replace(whitespace, " ")
+        // Image cues have no text to deduplicate by; their unique image path is the identity,
+        // so distinct bitmap cues never collapse into each other here.
+        val normalizedText = cue.imagePath?.let { "img:$it" }
+            ?: cue.text.trim().replace(whitespace, " ")
         val candidates = byText.getOrPut(normalizedText) { mutableListOf() }
         var duplicateIndex = -1
         for (candidatePosition in candidates.indices.reversed()) {

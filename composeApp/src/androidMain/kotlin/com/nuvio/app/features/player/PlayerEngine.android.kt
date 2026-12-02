@@ -955,6 +955,7 @@ private fun ExoPlayerSurface(
                             selectedExternalSubtitleMimeType == null
                         ) PlayerLearningSubtitleState.mergePrefetched(partialCues)
                     },
+                    pgsImageDirectory = File(context.filesDir, "learning-pgs-images"),
                 )
                 if (learningSubtitleSelectionGeneration != selectionGeneration ||
                     learningSubtitlePrefetchTrackKey != trackKey ||
@@ -1140,6 +1141,7 @@ private fun ExoPlayerSurface(
                                 }
                             }
                         },
+                        pgsImageDirectory = File(context.filesDir, "learning-pgs-images"),
                     )
                     translationJobs.joinAll()
                     cacheWriteJob?.join()
