@@ -73,7 +73,18 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         return withContext(Dispatchers.IO) {
             val result = withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
                 try {
-                    loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
+                    val first = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
+                    // Cold-start fallback: a first attempt right after install (or on a
+                    // cold server connection) can fail a step outright and return nothing,
+                    // while an immediate retry succeeds. Retry exactly once, and only on
+                    // a total failure — a partial result keeps the historical behaviour.
+                    if (first.cues.isEmpty() && !first.isComplete) {
+                        Log.w(TAG, "Extraction returned no cues; retrying once")
+                        val second = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
+                        if (second.cues.isNotEmpty() || second.isComplete) second else first
+                    } else {
+                        first
+                    }
                 } catch (cancelled: CancellationException) {
                     Log.w(TAG, "Extraction cancelled")
                     throw cancelled
