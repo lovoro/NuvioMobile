@@ -198,6 +198,10 @@ internal data class PgsDecodedCue(
     val startTimeMs: Long,
     val endTimeMs: Long,
     val bitmap: Bitmap,
+    // Size of the video canvas the display was composed for (from the PCS); the panel uses
+    // bitmap/canvas to render every cue's glyphs at a consistent size.
+    val canvasWidthPx: Int = 0,
+    val canvasHeightPx: Int = 0,
 )
 
 /**
@@ -214,6 +218,8 @@ internal class PgsSubtitleDecoder {
         val blockEndHintMs: Long,
         val paletteId: Int,
         val objects: List<CompositionObject>,
+        val canvasWidthPx: Int = 0,
+        val canvasHeightPx: Int = 0,
     )
 
     private val palettes = mutableMapOf<Int, IntArray>()
@@ -303,13 +309,17 @@ internal class PgsSubtitleDecoder {
             startTimeMs = display.startTimeMs,
             endTimeMs = endMs.coerceAtLeast(display.startTimeMs + 1L),
             bitmap = bitmap,
+            canvasWidthPx = display.canvasWidthPx,
+            canvasHeightPx = display.canvasHeightPx,
         )
     }
 
     private fun parsePcs(bytes: ByteArray, start: Int, end: Int, block: PgsBlockData) {
         if (end - start < 11) return
         var p = start
-        p += 4 // video width/height: not needed for a cropped list image
+        val canvasWidth = ((bytes[p].toInt() and 0xFF) shl 8) or (bytes[p + 1].toInt() and 0xFF)
+        val canvasHeight = ((bytes[p + 2].toInt() and 0xFF) shl 8) or (bytes[p + 3].toInt() and 0xFF)
+        p += 4 // video width/height (kept so the panel can scale images proportionally)
         p += 1 // frame rate
         p += 2 // composition number
         val compositionState = bytes[p].toInt() and 0xFF; p += 1
@@ -349,7 +359,7 @@ internal class PgsSubtitleDecoder {
             compositionObjects += CompositionObject(objectId, x, y)
             p += if ((flags and 0x40) != 0) 16 else 8 // cropped objects carry an extra crop rect
         }
-        pendingPcs = PendingDisplay(block.startTimeMs, block.endTimeMs, paletteId, compositionObjects)
+        pendingPcs = PendingDisplay(block.startTimeMs, block.endTimeMs, paletteId, compositionObjects, canvasWidth, canvasHeight)
         pendingPcsIsClear = false
     }
 

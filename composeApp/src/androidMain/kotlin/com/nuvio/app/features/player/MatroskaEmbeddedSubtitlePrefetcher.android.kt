@@ -186,6 +186,15 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         } else {
             null
         }
+        // PGS step 2: when a text target track is configured alongside the bitmap source,
+        // its cues are extracted from the same Clusters and paired onto the image cues with
+        // the same one-to-one rules as the text pipeline (below). State stays inside the
+        // PGS channel; image cues are identified by their PNG path.
+        val pgsTargetCues = mutableListOf<LearningSubtitleCue>()
+        val pgsConsumedTargetCues = mutableListOf<LearningSubtitleCue>()
+        val pgsPairedImagePaths = mutableSetOf<String>()
+        val pgsTranslations = mutableMapOf<String, String>()
+        var pgsTargetTraditionalDecision: Boolean? = null
         val allSourceCues = mutableListOf<LearningSubtitleCue>()
         val allTargetCues = mutableListOf<LearningSubtitleCue>()
         // Keep both tracks across Cluster boundaries and publish as soon as a counterpart arrives.
@@ -241,7 +250,8 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             }
             // PGS image channel: decode this Cluster's bitmap displays and publish them as
             // image cues. The text pipeline below is left untouched and is skipped only for a
-            // PGS selection (a target text track, when configured, is paired in a later step).
+            // PGS selection; a configured text target track is paired onto the image cues
+            // inside this branch (step 2).
             if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
                 val pgsBlocks = MatroskaPgsBlockReader.parseCluster(cluster, selectedTrack, scale, pgsZlibCompressed)
                 val decoded = pgsBlocks.flatMap { block -> pgsDecoder.addBlock(block) }
@@ -250,6 +260,82 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     pgsImageCues += batch
                     withContext(Dispatchers.Main.immediate) {
                         onPartialCues(batch, isPlaybackPriorityCluster)
+                    }
+                }
+                // PGS step 2: pair a configured text target track onto the image cues,
+                // mirroring the text pipeline's accumulation, whole-track Traditional
+                // decision, settle window and one-to-one pairing.
+                if (targetTrack != null && targetTrackInfo != null) {
+                    val parsedTarget = MatroskaSubtitleTextParser.parseCluster(
+                        cluster,
+                        listOf(targetTrackInfo),
+                        scale,
+                    )
+                    val newTargetCues = parsedTarget[targetTrack].orEmpty().map { cue ->
+                        LearningSubtitleCue(
+                            cue.startTimeMs,
+                            cue.endTimeMs,
+                            if (pgsTargetTraditionalDecision == true) {
+                                OpenCcSubtitleTextConverter.toSimplified(cue.text)
+                            } else {
+                                cue.text
+                            },
+                        )
+                    }
+                    pgsTargetCues += newTargetCues
+                    if (pgsTargetTraditionalDecision == null && pgsTargetCues.isNotEmpty()) {
+                        val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                            samples = pgsTargetCues.take(80).map { it.text },
+                            trackLanguage = targetTrackInfo.language,
+                            trackLabel = targetTrackInfo.label,
+                        )
+                        if (resolved != null) {
+                            pgsTargetTraditionalDecision = resolved
+                            if (resolved) {
+                                val convertedTargets = pgsTargetCues.map { cue ->
+                                    cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                                }
+                                pgsTargetCues.clear()
+                                pgsTargetCues += convertedTargets
+                                val convertedConsumed = pgsConsumedTargetCues.map { cue ->
+                                    cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                                }
+                                pgsConsumedTargetCues.clear()
+                                pgsConsumedTargetCues += convertedConsumed
+                            }
+                        }
+                    }
+                    val availableImages = pgsImageCues.filterNot { it.imagePath in pgsPairedImagePaths }
+                    val availableTargets = deduplicateOverlappingCues(pgsTargetCues).filterNot { target ->
+                        pgsConsumedTargetCues.any { consumed -> sameSubtitleCue(consumed, target) }
+                    }
+                    val readyPairs = pairSubtitleCuesOneToOne(
+                        availableImages,
+                        availableTargets,
+                        allowNearestFallback = false,
+                    ).filter { pair ->
+                        val settleStartMs = (minOf(pair.sourceCue.startTimeMs, pair.targetCue.startTimeMs) -
+                            PAIRING_LOOKBACK_MS).coerceAtLeast(0L)
+                        val settleEndMs = maxOf(pair.sourceCue.endTimeMs, pair.targetCue.endTimeMs) +
+                            PAIRING_LOOKAHEAD_MS
+                        pendingPositions.none { (cueTime, _) ->
+                            val pendingTimeMs = ticksToMs(cueTime, scale)
+                            pendingTimeMs in settleStartMs..settleEndMs
+                        }
+                    }
+                    if (readyPairs.isNotEmpty()) {
+                        val translated = readyPairs.map { pair ->
+                            val path = pair.sourceCue.imagePath
+                            if (path != null) {
+                                pgsPairedImagePaths += path
+                                pgsTranslations[path] = pair.targetCue.text.trim()
+                            }
+                            pgsConsumedTargetCues += pair.targetCue
+                            pair.sourceCue.copy(translationText = pair.targetCue.text.trim())
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            onPartialCues(translated, isPlaybackPriorityCluster)
+                        }
                     }
                 }
                 continue
@@ -354,9 +440,51 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                 pgsImageCues += tail
                 withContext(Dispatchers.Main.immediate) { onPartialCues(tail, false) }
             }
+            // PGS step 2 final pass: pair whatever is left (same as the text pipeline's
+            // final pass, nearest fallback allowed) and attach the translations.
+            if (targetTrack != null && targetTrackInfo != null && pgsTargetCues.isNotEmpty()) {
+                if (pgsTargetTraditionalDecision == null) {
+                    val fallback = pgsTargetCues.map { cue ->
+                        cue.copy(
+                            text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
+                                text = cue.text,
+                                trackLanguage = targetTrackInfo.language,
+                                trackLabel = targetTrackInfo.label,
+                            ),
+                        )
+                    }
+                    pgsTargetCues.clear()
+                    pgsTargetCues += fallback
+                }
+                val remainingImages = pgsImageCues.filterNot { it.imagePath in pgsPairedImagePaths }
+                val remainingTargets = deduplicateOverlappingCues(pgsTargetCues).filterNot { target ->
+                    pgsConsumedTargetCues.any { consumed -> sameSubtitleCue(consumed, target) }
+                }
+                val finalPairs = pairSubtitleCuesOneToOne(remainingImages, remainingTargets)
+                if (finalPairs.isNotEmpty()) {
+                    val translated = finalPairs.map { pair ->
+                        val path = pair.sourceCue.imagePath
+                        if (path != null) {
+                            pgsPairedImagePaths += path
+                            pgsTranslations[path] = pair.targetCue.text.trim()
+                        }
+                        pgsConsumedTargetCues += pair.targetCue
+                        pair.sourceCue.copy(translationText = pair.targetCue.text.trim())
+                    }
+                    withContext(Dispatchers.Main.immediate) { onPartialCues(translated, false) }
+                }
+            }
             val uniquePgsCues = pgsImageCues
                 .distinctBy { it.startTimeMs }
                 .sortedBy { it.startTimeMs }
+                .map { cue ->
+                    val translation = cue.imagePath?.let { pgsTranslations[it] }
+                    if (translation != null && cue.translationText == null) {
+                        cue.copy(translationText = translation)
+                    } else {
+                        cue
+                    }
+                }
             Log.i(TAG, "PGS extraction finished: imageCues=" + uniquePgsCues.size + ", complete=" + complete)
             return LoadResult(cues = uniquePgsCues, isComplete = complete)
         }
@@ -504,6 +632,8 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         if (decoded.isEmpty()) return emptyList()
         return decoded.mapNotNull { cue ->
             val file = File(directory, "cue_" + cue.startTimeMs + ".png")
+            val bitmapWidth = cue.bitmap.width
+            val bitmapHeight = cue.bitmap.height
             val written = runCatching {
                 FileOutputStream(file).use { output ->
                     cue.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
@@ -518,6 +648,9 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     endTimeMs = cue.endTimeMs,
                     text = "",
                     imagePath = "file://" + file.absolutePath,
+                    imageWidthPx = bitmapWidth,
+                    imageHeightPx = bitmapHeight,
+                    imageCanvasWidthPx = cue.canvasWidthPx,
                 )
             }
         }

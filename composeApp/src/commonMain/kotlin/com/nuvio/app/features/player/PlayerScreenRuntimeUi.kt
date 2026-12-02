@@ -1649,7 +1649,24 @@ private fun LearningSubtitlePanel(
                                 AsyncImage(
                                     model = cue.imagePath,
                                     contentDescription = null,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    // Scale by bitmap/canvas width so glyphs keep the
+                                    // size they have on the video; stretching every
+                                    // cropped bitmap to the full card width made short
+                                    // lines huge and long lines small.
+                                    modifier = if (cue.imageCanvasWidthPx > 0 &&
+                                        cue.imageWidthPx > 0 && cue.imageHeightPx > 0
+                                    ) {
+                                        Modifier
+                                            .fillMaxWidth(
+                                                (cue.imageWidthPx.toFloat() / cue.imageCanvasWidthPx.toFloat())
+                                                    .coerceIn(0.2f, 1f),
+                                            )
+                                            .aspectRatio(
+                                                cue.imageWidthPx.toFloat() / cue.imageHeightPx.toFloat(),
+                                            )
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    },
                                     contentScale = ContentScale.FillWidth,
                                 )
                             }

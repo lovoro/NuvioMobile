@@ -58,6 +58,13 @@ data class LearningSubtitleCue(
     // Bitmap-subtitle (PGS) cues carry no text; the decoded subtitle image is shown instead.
     // Holds a file:// URI of the PNG written by the Matroska PGS extraction channel.
     val imagePath: String? = null,
+    // Pixel size of the decoded bitmap and the width of the video canvas it was composed
+    // for. The panel scales the image by bitmap/canvas so every cue's glyphs render at the
+    // same relative size they have on the video, instead of stretching each cropped bitmap
+    // to the full card width. Zero when unknown (text cues).
+    val imageWidthPx: Int = 0,
+    val imageHeightPx: Int = 0,
+    val imageCanvasWidthPx: Int = 0,
 ) {
     val displayText: String
         get() = listOfNotNull(
