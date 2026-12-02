@@ -1,0 +1,16 @@
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/SubtitleAudioModels.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/SubtitleAudioModels.kt
+index 5da8955d..7ec67f45 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/SubtitleAudioModels.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/SubtitleAudioModels.kt
+@@ -32,10 +32,11 @@ data class AddonSubtitle(
+     val language: String,
+     val display: String,
+     val addonName: String? = null,
+     val isSelected: Boolean = false,
+     val label: String? = null,
++    val addonId: String? = null,
+ )
+ 
+ const val SUBTITLE_DELAY_MIN_MS = -60_000
+ const val SUBTITLE_DELAY_MAX_MS = 60_000
+ const val SUBTITLE_DELAY_STEP_MS = 100
