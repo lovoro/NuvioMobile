@@ -45,5 +45,20 @@ jobs:
                 echo "Merge failed for a reason other than file conflicts."
               fi
             } >> "$GITHUB_STEP_SUMMARY"
+            BASE=$(git merge-base HEAD upstream/cmp-rewrite)
+            mkdir -p .merge-review
+            while IFS= read -r file; do
+              safe=$(echo "$file" | tr '/' '_')
+              git diff --no-ext-diff --unified=5 "$BASE" HEAD -- "$file" > ".merge-review/${safe}.learning.patch"
+              git diff --no-ext-diff --unified=5 "$BASE" upstream/cmp-rewrite -- "$file" > ".merge-review/${safe}.official.patch"
+              git show ":1:$file" > ".merge-review/${safe}.base"
+              git show ":2:$file" > ".merge-review/${safe}.learning"
+              git show ":3:$file" > ".merge-review/${safe}.official"
+            done < /tmp/conflicts.txt
+            git merge --abort
+            git add .merge-review
+            git commit -m "chore: capture upstream merge conflict review"
+            git push origin HEAD:sync/upstream-cmp-rewrite-2026-12-02
+            echo "Captured base/learning/official versions and per-side patches in .merge-review." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
