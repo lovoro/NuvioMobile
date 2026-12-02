@@ -1649,24 +1649,34 @@ private fun LearningSubtitlePanel(
                                 AsyncImage(
                                     model = cue.imagePath,
                                     contentDescription = null,
-                                    // Scale by bitmap/canvas width so glyphs keep the
-                                    // size they have on the video; stretching every
-                                    // cropped bitmap to the full card width made short
-                                    // lines huge and long lines small.
-                                    modifier = if (cue.imageCanvasWidthPx > 0 &&
-                                        cue.imageWidthPx > 0 && cue.imageHeightPx > 0
-                                    ) {
-                                        Modifier
-                                            .fillMaxWidth(
-                                                (cue.imageWidthPx.toFloat() / cue.imageCanvasWidthPx.toFloat())
-                                                    .coerceIn(0.2f, 1f),
-                                            )
-                                            .aspectRatio(
-                                                cue.imageWidthPx.toFloat() / cue.imageHeightPx.toFloat(),
-                                            )
-                                    } else {
-                                        Modifier.fillMaxWidth()
-                                    },
+                                    modifier = imageCueProportionalModifier(
+                                        cue.imageWidthPx,
+                                        cue.imageHeightPx,
+                                        cue.imageCanvasWidthPx,
+                                    ),
+                                    contentScale = ContentScale.FillWidth,
+                                )
+                            }
+                        }
+                        if (cue.translationImagePath != null) {
+                            // Bitmap translation (the target track is itself PGS): shown
+                            // under the source image on the same kind of dark plate.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF101216))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = cue.translationImagePath,
+                                    contentDescription = null,
+                                    modifier = imageCueProportionalModifier(
+                                        cue.translationImageWidthPx,
+                                        cue.translationImageHeightPx,
+                                        cue.translationImageCanvasWidthPx,
+                                    ),
                                     contentScale = ContentScale.FillWidth,
                                 )
                             }
@@ -1973,4 +1983,21 @@ private fun formatLearningSubtitleTime(positionMs: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "${minutes}:${seconds.toString().padStart(2, '0')}"
+}
+
+/**
+ * Scales a bitmap-subtitle image by bitmap/canvas width so its glyphs keep the size they
+ * have on the video. Stretching every cropped bitmap to the full card width made short
+ * lines huge and long lines small. Falls back to full width when the sizes are unknown.
+ */
+private fun imageCueProportionalModifier(
+    widthPx: Int,
+    heightPx: Int,
+    canvasWidthPx: Int,
+): Modifier = if (canvasWidthPx > 0 && widthPx > 0 && heightPx > 0) {
+    Modifier
+        .fillMaxWidth((widthPx.toFloat() / canvasWidthPx.toFloat()).coerceIn(0.2f, 1f))
+        .aspectRatio(widthPx.toFloat() / heightPx.toFloat())
+} else {
+    Modifier.fillMaxWidth()
 }
