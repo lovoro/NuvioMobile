@@ -57,6 +57,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1636,14 +1638,12 @@ private fun LearningSubtitlePanel(
                             )
                         }
                         if (cue.imagePath != null) {
-                            // Bitmap (PGS) cue: the subtitle exists only as an image authored
-                            // for dark video, so it is presented on a dark plate in the card.
+                            // Bitmap (PGS) cue: the subtitle exists only as an image. Its
+                            // colours are inverted at render time (white text becomes
+                            // black, the dark outline becomes white and disappears), so it
+                            // reads as dark text directly on the white card.
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF101216))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AsyncImage(
@@ -1655,18 +1655,15 @@ private fun LearningSubtitlePanel(
                                         cue.imageCanvasWidthPx,
                                     ),
                                     contentScale = ContentScale.FillWidth,
+                                    colorFilter = pgsInvertedColorFilter,
                                 )
                             }
                         }
                         if (cue.translationImagePath != null) {
                             // Bitmap translation (the target track is itself PGS): shown
-                            // under the source image on the same kind of dark plate.
+                            // under the source image, inverted the same way.
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF101216))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AsyncImage(
@@ -1678,6 +1675,7 @@ private fun LearningSubtitlePanel(
                                         cue.translationImageCanvasWidthPx,
                                     ),
                                     contentScale = ContentScale.FillWidth,
+                                    colorFilter = pgsInvertedColorFilter,
                                 )
                             }
                         }
@@ -1990,6 +1988,22 @@ private fun formatLearningSubtitleTime(positionMs: Long): String {
  * have on the video. Stretching every cropped bitmap to the full card width made short
  * lines huge and long lines small. Falls back to full width when the sizes are unknown.
  */
+/**
+ * Inverts a bitmap subtitle's RGB while keeping its alpha: white glyphs become black,
+ * black outlines become white (invisible on the white card), and anti-aliased edges keep
+ * their alpha gradient. Coloured subtitles change hue (yellow becomes blue, etc.).
+ */
+private val pgsInvertedColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
 private fun imageCueProportionalModifier(
     widthPx: Int,
     heightPx: Int,
