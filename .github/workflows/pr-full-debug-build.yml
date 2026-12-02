@@ -3,7 +3,7 @@ name: PR Full Debug Build
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [cmp-rewrite]
+    branches: [cmp-rewrite, build-check/sync-upstream-cmp-rewrite-2026-12-02]
   workflow_dispatch:
 
 permissions:
