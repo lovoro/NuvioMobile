@@ -1,0 +1,49 @@
+name: Temporary upstream merge validation
+
+on:
+  push:
+    branches:
+      - sync/upstream-cmp-rewrite-2026-12-02
+
+permissions:
+  contents: write
+
+jobs:
+  merge-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout staging branch with full history
+        uses: actions/checkout@v4
+        with:
+          ref: sync/upstream-cmp-rewrite-2026-12-02
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch official upstream and attempt a real merge
+        run: |
+          git remote add upstream https://github.com/NuvioMedia/NuvioMobile.git
+          git fetch upstream cmp-rewrite
+          echo "LEARNING_HEAD=$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "UPSTREAM_HEAD=$(git rev-parse upstream/cmp-rewrite)" >> "$GITHUB_STEP_SUMMARY"
+          if git merge --no-commit --no-ff upstream/cmp-rewrite; then
+            git commit -m "merge: sync official cmp-rewrite into language-learning-v1"
+            git push origin HEAD:sync/upstream-cmp-rewrite-2026-12-02
+            echo "Merge completed cleanly on the staging branch." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Merge conflicts detected; staging branch was not advanced." >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U | tee /tmp/conflicts.txt
+            {
+              echo "### Conflicting files"
+              if [ -s /tmp/conflicts.txt ]; then
+                sed 's/^/- /' /tmp/conflicts.txt
+              else
+                echo "Merge failed for a reason other than file conflicts."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
