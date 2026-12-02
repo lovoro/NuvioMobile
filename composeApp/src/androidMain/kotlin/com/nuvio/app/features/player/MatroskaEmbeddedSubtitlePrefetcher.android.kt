@@ -132,8 +132,13 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // it runs through the dedicated image pipeline below instead of the text pipeline. The
         // text pipeline is only skipped when the selected track is PGS; every text selection
         // keeps the exact historical behaviour.
-        val isPgsSource = sourceTrackInfo == null && pgsImageDirectory != null &&
-            selectedTrack in parsePgsTrackNumbers(tracksBytes, trackNumbers)
+        val pgsTracks = if (sourceTrackInfo == null && pgsImageDirectory != null) {
+            parsePgsTrackNumbers(tracksBytes, trackNumbers)
+        } else {
+            emptyMap()
+        }
+        val isPgsSource = selectedTrack in pgsTracks
+        val pgsZlibCompressed = pgsTracks[selectedTrack] == true
         if (sourceTrackInfo == null && !isPgsSource) {
             Log.w(TAG, "Failed at step 3: selected TrackNumber=" + selectedTrack + " is not a supported text track")
             return LoadResult(emptyList(), false)
@@ -238,7 +243,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             // image cues. The text pipeline below is left untouched and is skipped only for a
             // PGS selection (a target text track, when configured, is paired in a later step).
             if (isPgsSource && pgsDecoder != null && pgsSessionDir != null) {
-                val pgsBlocks = MatroskaPgsBlockReader.parseCluster(cluster, selectedTrack, scale)
+                val pgsBlocks = MatroskaPgsBlockReader.parseCluster(cluster, selectedTrack, scale, pgsZlibCompressed)
                 val decoded = pgsBlocks.flatMap { block -> pgsDecoder.addBlock(block) }
                 val batch = writePgsImageCues(decoded, pgsSessionDir)
                 if (batch.isNotEmpty()) {
@@ -434,31 +439,61 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         return result
     }
 
-    /** Track numbers among [wanted] whose codec is S_HDMV/PGS (bitmap subtitles). Kept separate
-     * from [parseTracks], which intentionally only ever describes text tracks. */
+    /** Tracks among [wanted] whose codec is S_HDMV/PGS (bitmap subtitles), mapped to whether
+     * the track declares Matroska zlib content compression. Kept separate from [parseTracks],
+     * which intentionally only ever describes text tracks. */
     private fun parsePgsTrackNumbers(
         bytes: ByteArray,
         wanted: Set<Int>,
-    ): Set<Int> {
-        val root = readElement(bytes, 0) ?: return emptySet()
-        if (root.id != ID_TRACKS) return emptySet()
-        val result = mutableSetOf<Int>()
+    ): Map<Int, Boolean> {
+        val root = readElement(bytes, 0) ?: return emptyMap()
+        if (root.id != ID_TRACKS) return emptyMap()
+        val result = mutableMapOf<Int, Boolean>()
         for (entry in children(bytes, root.data, root.end).filter { it.id == ID_TRACK_ENTRY }) {
             var number = 0
             var type = 0L
             var codec = ""
+            var zlibCompressed = false
             for (child in children(bytes, entry.data, entry.end)) {
                 when (child.id) {
                     ID_TRACK_NUMBER -> number = unsigned(bytes, child).toInt()
                     ID_TRACK_TYPE -> type = unsigned(bytes, child)
                     ID_CODEC_ID -> codec = utf8(bytes, child)
+                    ID_CONTENT_ENCODINGS -> zlibCompressed = hasZlibContentCompression(bytes, child)
                 }
             }
             if (number in wanted && type == 0x11L && codec == PGS_CODEC_ID) {
-                result += number
+                result[number] = zlibCompressed
             }
         }
         return result
+    }
+
+    /** True when a ContentEncodings element declares compression (the default encoding type)
+     * with algorithm 0 (zlib) applied to block data (scope bit 0, the default scope). The
+     * algorithm element itself defaults to 0 when absent — muxers may write an empty
+     * ContentCompression element that still means zlib. */
+    private fun hasZlibContentCompression(bytes: ByteArray, encodings: Element): Boolean {
+        for (encoding in children(bytes, encodings.data, encodings.end).filter { it.id == ID_CONTENT_ENCODING }) {
+            var encodingType = 0L
+            var scope = 1L
+            var hasCompression = false
+            var compAlgo = 0L
+            for (part in children(bytes, encoding.data, encoding.end)) {
+                when (part.id) {
+                    ID_CONTENT_ENCODING_TYPE -> encodingType = unsigned(bytes, part)
+                    ID_CONTENT_ENCODING_SCOPE -> scope = unsigned(bytes, part)
+                    ID_CONTENT_COMPRESSION -> {
+                        hasCompression = true
+                        children(bytes, part.data, part.end)
+                            .firstOrNull { it.id == ID_CONTENT_COMP_ALGO }
+                            ?.let { compAlgo = unsigned(bytes, it) }
+                    }
+                }
+            }
+            if (hasCompression && encodingType == 0L && (scope and 1L) != 0L && compAlgo == 0L) return true
+        }
+        return false
     }
 
     /** Writes decoded PGS bitmaps as PNG files and wraps them as image learning cues. */
@@ -701,6 +736,12 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
     private const val ID_CODEC_ID = 0x86L
     private const val ID_CODEC_PRIVATE = 0x63A2L
     private const val ID_TRACK_NAME = 0x536EL
+    private const val ID_CONTENT_ENCODINGS = 0x6D80L
+    private const val ID_CONTENT_ENCODING = 0x6240L
+    private const val ID_CONTENT_ENCODING_SCOPE = 0x5032L
+    private const val ID_CONTENT_ENCODING_TYPE = 0x5033L
+    private const val ID_CONTENT_COMPRESSION = 0x5034L
+    private const val ID_CONTENT_COMP_ALGO = 0x4254L
     private const val ID_TRACK_LANGUAGE = 0x22B59CL
     private const val ID_TRACK_LANGUAGE_IETF = 0x22B59DL
     private const val ID_CUES = 0x1C53BB6BL

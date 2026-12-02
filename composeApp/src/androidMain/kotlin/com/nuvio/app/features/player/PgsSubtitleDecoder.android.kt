@@ -38,16 +38,21 @@ internal object MatroskaPgsBlockReader {
     private const val ID_BLOCK_DURATION = 0x9BL
     private const val DEFAULT_DURATION_MS = 2_500L
     private const val MAX_BLOCK_BYTES = 4 * 1024 * 1024
+    private const val MAX_INFLATED_BYTES = 32 * 1024 * 1024
 
     private data class Block(val trackNumber: Int, val relativeTimecode: Int, val payload: ByteArray)
     private data class BlockRecord(val block: Block, val durationTicks: Long?)
     private data class Element(val id: Long, val data: Int, val end: Int)
 
-    /** Returns the blocks of [trackNumber] found in one Cluster, in file order. */
+    /** Returns the blocks of [trackNumber] found in one Cluster, in file order. When the track
+     * declares Matroska content compression ([zlibCompressed]), each block payload is inflated
+     * first — muxers such as mkvmerge have historically zlib-compressed subtitle tracks, and a
+     * compressed payload is not a valid PGS segment stream until inflated. */
     fun parseCluster(
         bytes: ByteArray,
         trackNumber: Int,
         timestampScaleNs: Long,
+        zlibCompressed: Boolean = false,
     ): List<PgsBlockData> {
         if (timestampScaleNs <= 0L) return emptyList()
         val root = readElement(bytes, 0, bytes.size) ?: return emptyList()
@@ -86,8 +91,32 @@ internal object MatroskaPgsBlockReader {
             val endMs = explicitEnd
                 ?: nextStart?.takeIf { it > startMs }
                 ?: startMs + DEFAULT_DURATION_MS
-            PgsBlockData(startMs, endMs.coerceAtLeast(startMs + 1L), record.block.payload)
+            val payload = if (zlibCompressed) {
+                inflateZlib(record.block.payload) ?: record.block.payload
+            } else {
+                record.block.payload
+            }
+            PgsBlockData(startMs, endMs.coerceAtLeast(startMs + 1L), payload)
         }
+    }
+
+    /** Matroska content compression algorithm 0 is plain zlib (RFC 1950, with header). */
+    private fun inflateZlib(payload: ByteArray): ByteArray? {
+        if (payload.isEmpty() || payload.size > MAX_BLOCK_BYTES) return null
+        return runCatching {
+            val inflater = java.util.zip.Inflater()
+            inflater.setInput(payload)
+            val out = ByteArrayOutputStream(payload.size * 3)
+            val buffer = ByteArray(64 * 1024)
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buffer)
+                if (count <= 0) break
+                out.write(buffer, 0, count)
+                if (out.size() > MAX_INFLATED_BYTES) return@runCatching null
+            }
+            inflater.end()
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     private fun parseBlock(bytes: ByteArray, element: Element): Block? {
@@ -289,7 +318,9 @@ internal class PgsSubtitleDecoder {
         val objectCount = bytes[p].toInt() and 0xFF; p += 1
         pendingBlockStartMs = block.startTimeMs
         pendingBlockEndMs = block.endTimeMs
-        if (compositionState == 0x00) {
+        // Composition states: 0x00 normal, 0x01 acquisition point, 0x02 epoch start,
+        // 0x80 epoch continue. Only an epoch start discards previously defined state.
+        if (compositionState == 0x02) {
             // Epoch start: all previously defined palettes/objects/windows are discarded.
             palettes.clear()
             windows.clear()
