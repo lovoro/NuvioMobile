@@ -65,12 +65,6 @@ data class LearningSubtitleCue(
     val imageWidthPx: Int = 0,
     val imageHeightPx: Int = 0,
     val imageCanvasWidthPx: Int = 0,
-    // Paired bitmap translation (the target track is itself PGS): the translation cue's own
-    // image, rendered under the source image with the same canvas-proportional scaling.
-    val translationImagePath: String? = null,
-    val translationImageWidthPx: Int = 0,
-    val translationImageHeightPx: Int = 0,
-    val translationImageCanvasWidthPx: Int = 0,
 ) {
     val displayText: String
         get() = listOfNotNull(
@@ -136,22 +130,6 @@ internal fun mergeLearningSubtitleCueLists(
                 startTimeMs = minOf(previous.startTimeMs, cue.startTimeMs),
                 endTimeMs = maxOf(previous.endTimeMs, cue.endTimeMs),
                 translationText = cue.translationText?.takeIf(String::isNotBlank) ?: previous.translationText,
-                translationImagePath = cue.translationImagePath ?: previous.translationImagePath,
-                translationImageWidthPx = if (cue.translationImagePath != null) {
-                    cue.translationImageWidthPx
-                } else {
-                    previous.translationImageWidthPx
-                },
-                translationImageHeightPx = if (cue.translationImagePath != null) {
-                    cue.translationImageHeightPx
-                } else {
-                    previous.translationImageHeightPx
-                },
-                translationImageCanvasWidthPx = if (cue.translationImagePath != null) {
-                    cue.translationImageCanvasWidthPx
-                } else {
-                    previous.translationImageCanvasWidthPx
-                },
             )
         }
     }

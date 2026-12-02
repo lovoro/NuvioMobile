@@ -1649,31 +1649,24 @@ private fun LearningSubtitlePanel(
                                 AsyncImage(
                                     model = cue.imagePath,
                                     contentDescription = null,
-                                    modifier = imageCueProportionalModifier(
-                                        cue.imageWidthPx,
-                                        cue.imageHeightPx,
-                                        cue.imageCanvasWidthPx,
-                                    ),
-                                    contentScale = ContentScale.FillWidth,
-                                    colorFilter = pgsInvertedColorFilter,
-                                )
-                            }
-                        }
-                        if (cue.translationImagePath != null) {
-                            // Bitmap translation (the target track is itself PGS): shown
-                            // under the source image, inverted the same way.
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AsyncImage(
-                                    model = cue.translationImagePath,
-                                    contentDescription = null,
-                                    modifier = imageCueProportionalModifier(
-                                        cue.translationImageWidthPx,
-                                        cue.translationImageHeightPx,
-                                        cue.translationImageCanvasWidthPx,
-                                    ),
+                                    // Scale by bitmap/canvas width so glyphs keep the
+                                    // size they have on the video; stretching every
+                                    // cropped bitmap to the full card width made short
+                                    // lines huge and long lines small.
+                                    modifier = if (cue.imageCanvasWidthPx > 0 &&
+                                        cue.imageWidthPx > 0 && cue.imageHeightPx > 0
+                                    ) {
+                                        Modifier
+                                            .fillMaxWidth(
+                                                (cue.imageWidthPx.toFloat() / cue.imageCanvasWidthPx.toFloat())
+                                                    .coerceIn(0.2f, 1f),
+                                            )
+                                            .aspectRatio(
+                                                cue.imageWidthPx.toFloat() / cue.imageHeightPx.toFloat(),
+                                            )
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    },
                                     contentScale = ContentScale.FillWidth,
                                     colorFilter = pgsInvertedColorFilter,
                                 )
@@ -1984,11 +1977,6 @@ private fun formatLearningSubtitleTime(positionMs: Long): String {
 }
 
 /**
- * Scales a bitmap-subtitle image by bitmap/canvas width so its glyphs keep the size they
- * have on the video. Stretching every cropped bitmap to the full card width made short
- * lines huge and long lines small. Falls back to full width when the sizes are unknown.
- */
-/**
  * Inverts a bitmap subtitle's RGB while keeping its alpha: white glyphs become black,
  * black outlines become white (invisible on the white card), and anti-aliased edges keep
  * their alpha gradient. Coloured subtitles change hue (yellow becomes blue, etc.).
@@ -2003,15 +1991,3 @@ private val pgsInvertedColorFilter = ColorFilter.colorMatrix(
         ),
     ),
 )
-
-private fun imageCueProportionalModifier(
-    widthPx: Int,
-    heightPx: Int,
-    canvasWidthPx: Int,
-): Modifier = if (canvasWidthPx > 0 && widthPx > 0 && heightPx > 0) {
-    Modifier
-        .fillMaxWidth((widthPx.toFloat() / canvasWidthPx.toFloat()).coerceIn(0.2f, 1f))
-        .aspectRatio(widthPx.toFloat() / heightPx.toFloat())
-} else {
-    Modifier.fillMaxWidth()
-}

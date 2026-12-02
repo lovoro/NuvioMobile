@@ -512,39 +512,9 @@ internal class PgsSubtitleDecoder {
                 }
             }
         }
-        // Crop to the non-transparent bounding box. PGS objects routinely carry large
-        // transparent padding, and the panel scales by bitmap/canvas width — without this
-        // crop the padding shrinks some cues' glyphs and not others.
-        var cropMinX = width
-        var cropMinY = height
-        var cropMaxX = -1
-        var cropMaxY = -1
-        for (row in 0 until height) {
-            val base = row * width
-            for (col in 0 until width) {
-                if ((argb[base + col] ushr 24) != 0) {
-                    if (col < cropMinX) cropMinX = col
-                    if (col > cropMaxX) cropMaxX = col
-                    if (row < cropMinY) cropMinY = row
-                    if (row > cropMaxY) cropMaxY = row
-                }
-            }
-        }
         // A display whose pixels are all transparent carries no readable subtitle.
-        if (cropMaxX < 0) return null
-        val full = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
-        if (cropMinX == 0 && cropMinY == 0 && cropMaxX == width - 1 && cropMaxY == height - 1) {
-            return full
-        }
-        val cropped = Bitmap.createBitmap(
-            full,
-            cropMinX,
-            cropMinY,
-            cropMaxX - cropMinX + 1,
-            cropMaxY - cropMinY + 1,
-        )
-        if (cropped !== full) full.recycle()
-        return cropped
+        if (argb.all { (it ushr 24) == 0 }) return null
+        return Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun ycbcrToArgb(y: Int, cb: Int, cr: Int, alpha: Int): Int {
