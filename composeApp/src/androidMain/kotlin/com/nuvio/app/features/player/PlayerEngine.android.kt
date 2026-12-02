@@ -1109,7 +1109,16 @@ private fun ExoPlayerSurface(
                                         // Overlapping Cluster windows may report the same cue with
                                         // slightly different end timestamps. Use the same identity
                                         // as the visible subtitle list so it is scheduled only once.
-                                        scheduledTranslationCueKeys.add(cue.startTimeMs to cue.text)
+                                        // The translation state is part of the identity: image cues
+                                        // all share blank text, so keying on (start, text) alone
+                                        // dropped every later publish that added the translation,
+                                        // and the Chinese only appeared when the final full-list
+                                        // update replaced the panel at the end of extraction.
+                                        scheduledTranslationCueKeys.add(
+                                            cue.startTimeMs to
+                                                (cue.text + "\u0000" + (cue.translationText ?: "") +
+                                                    "\u0000" + (cue.translationImagePath ?: "")),
+                                        )
                                     }
                                 }
                                 if (uniqueCues.isNotEmpty()) {

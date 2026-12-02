@@ -438,16 +438,17 @@ internal class PgsSubtitleDecoder {
         fun fill(run: Int, color: Int) {
             var remaining = run
             while (remaining > 0 && y < height) {
+                // PGS runs never cross a row: the row advances only on the explicit
+                // end-of-line code. Auto-wrapping here inserted a blank row after
+                // every full-width row (striped, half-height glyphs) and pushed a
+                // second dialogue line past the bottom of the bitmap.
+                if (x >= width) break
                 val take = minOf(remaining, width - x)
                 if (take <= 0) break
                 val rowStart = y * width + x
                 pixels.fill(color.toByte(), rowStart, rowStart + take)
                 x += take
                 remaining -= take
-                if (x >= width) {
-                    x = 0
-                    y++
-                }
             }
         }
         while (index < data.size && y < height) {
