@@ -1598,8 +1598,28 @@ private fun LearningSubtitlePanel(
                     key = { _, cue -> "${cue.startTimeMs}-${cue.endTimeMs}-${cue.text}" },
                 ) { index, cue ->
                     val subtitleLines = cue.displayText.lines().filter { it.isNotBlank() }
-                    val highlightableLines = remember(subtitleLines) {
-                        learningSubtitleHighlightableLines(subtitleLines)
+                    // displayText always appends the translation after the source text.
+                    // Lines that belong to the translation always take the translation
+                    // style — the script classifier below only decides which SOURCE
+                    // lines get word highlighting. Without this, a translation line
+                    // containing a Latin-script name could out-vote its Han characters
+                    // and be misrendered as a source line.
+                    val translationLineCount = cue.translationText
+                        ?.let(::normalizeLearningSubtitleText)
+                        ?.takeIf(String::isNotBlank)
+                        ?.lines()
+                        ?.count { it.isNotBlank() }
+                        ?: 0
+                    val highlightableLines = remember(subtitleLines, translationLineCount) {
+                        val classified = learningSubtitleHighlightableLines(subtitleLines)
+                        if (translationLineCount <= 0) {
+                            classified
+                        } else {
+                            val translationStart = (subtitleLines.size - translationLineCount).coerceAtLeast(0)
+                            classified.mapIndexed { lineIndex, highlightable ->
+                                highlightable && lineIndex < translationStart
+                            }
+                        }
                     }
                     val sourceText = remember(subtitleLines, highlightableLines) {
                         subtitleLines.filterIndexed { lineIndex, _ -> highlightableLines[lineIndex] }
