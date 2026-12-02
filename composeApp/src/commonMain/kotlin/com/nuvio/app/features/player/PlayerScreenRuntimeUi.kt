@@ -57,6 +57,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1637,14 +1639,14 @@ private fun LearningSubtitlePanel(
                         }
                         if (cue.imagePath != null) {
                             // Bitmap (PGS) cue: the subtitle exists only as an image authored
-                            // for dark video, so it is presented on a dark plate in the card.
-                            // The bitmap translation (when the target track is itself PGS)
-                            // shares the same plate, stacked under the source image.
+                            // for dark video (light glyphs on transparency). The images are
+                            // rendered with an RGB-inversion filter so they read as dark
+                            // text on the light card; the bitmap translation (when the
+                            // target track is itself PGS) shares the same area, stacked
+                            // under the source image.
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF101216))
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1658,6 +1660,7 @@ private fun LearningSubtitlePanel(
                                             cue.imageCanvasWidthPx,
                                         ),
                                         contentScale = ContentScale.FillWidth,
+                                        colorFilter = pgsInvertedColorFilter,
                                     )
                                     if (cue.translationImagePath != null) {
                                         Spacer(Modifier.height(6.dp))
@@ -1670,6 +1673,7 @@ private fun LearningSubtitlePanel(
                                                 cue.translationImageCanvasWidthPx,
                                             ),
                                             contentScale = ContentScale.FillWidth,
+                                            colorFilter = pgsInvertedColorFilter,
                                         )
                                     }
                                 }
@@ -1984,6 +1988,21 @@ private fun formatLearningSubtitleTime(positionMs: Long): String {
  * have on the video. Stretching every cropped bitmap to the full card width made short
  * lines huge and long lines small. Falls back to full width when the sizes are unknown.
  */
+/**
+ * Inverts the RGB channels of a PGS bitmap (alpha untouched), turning the
+ * light-on-transparent subtitle art into dark text for the light card.
+ */
+private val pgsInvertedColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
 private fun imageCueProportionalModifier(
     widthPx: Int,
     heightPx: Int,
