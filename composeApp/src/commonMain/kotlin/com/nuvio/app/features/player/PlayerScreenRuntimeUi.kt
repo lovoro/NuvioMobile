@@ -1506,8 +1506,16 @@ private fun LearningSubtitlePanel(
             // covered yet). Auto-follow must never drag the list backwards for that;
             // only an actual seek may move it back. The anchor is left untouched so
             // the playback cue re-wins as soon as it is the target again.
+            // The suppression applies only to a target that has already ENDED at the
+            // playback position (that stale fallback cue). A target still covering
+            // the position always wins, even when it starts before the anchor: after
+            // seeking into an unloaded stretch the anchor can sit on a future cue,
+            // and the cues that fill in behind it during replay must be allowed to
+            // pull the list back to the playhead.
             val anchorStartMs = scrollAnchorStartMs
-            if (!isSeek && anchorStartMs != null && targetCue.startTimeMs < anchorStartMs) {
+            if (!isSeek && anchorStartMs != null && targetCue.startTimeMs < anchorStartMs &&
+                targetCue.endTimeMs <= effectivePositionMs
+            ) {
                 return@LaunchedEffect
             }
             scrollAnchorCueKey = targetKey
