@@ -290,3 +290,4 @@ internal class VobSubSubtitleDecoder(private val idx: VobSubIdx) {
         const val DEFAULT_DURATION_MS = 2_500L
     }
 }
+
