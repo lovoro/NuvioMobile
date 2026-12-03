@@ -231,6 +231,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         }
     }
     val playbackGesturesEnabled = initialLoadCompleted && errorMessage == null
+    // Toggling learning mode is not a subtitle selection, so without this the
+    // panel stays empty after re-entering learning mode until a track is
+    // re-tapped. On the off->on transition, re-run the current selection's
+    // learning registration, mirroring the entry sequence.
+    var learningModeWasEnabled by remember { mutableStateOf(playerSettingsUiState.englishLearningEnabled) }
+    LaunchedEffect(playerSettingsUiState.englishLearningEnabled) {
+        val wasEnabled = learningModeWasEnabled
+        learningModeWasEnabled = playerSettingsUiState.englishLearningEnabled
+        if (!wasEnabled && playerSettingsUiState.englishLearningEnabled && initialLoadCompleted) {
+            reloadLearningSelectionAfterModeEnabled()
+        }
+    }
     val keyFocusRequester = remember { FocusRequester() }
     LaunchedEffect(keyFocusRequester) {
         keyFocusRequester.requestFocus()

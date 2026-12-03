@@ -42,6 +42,24 @@ internal val PlayerScreenRuntime.selectedAddonSubtitle: AddonSubtitle?
             ?: visibleAddonSubtitles.findSelectedAddon(selectedId)
     }
 
+/**
+ * Learning loads only ever start from a subtitle selection, so toggling
+ * learning mode back on would leave the panel empty until the viewer
+ * re-taps a track. Re-apply the current selection's learning registration
+ * (the same calls the subtitle picker makes) when the mode is re-enabled.
+ * Server tracks are skipped: re-selecting one would restart the stream.
+ */
+internal fun PlayerScreenRuntime.reloadLearningSelectionAfterModeEnabled() {
+    if (serverSubtitleTracks.isNotEmpty()) return
+    val addon = selectedAddonSubtitle
+    if (useCustomSubtitles && addon != null) {
+        PlayerLearningSubtitleState.beginLoading(addon.display)
+        attachSelectedAddonSubtitleWithAutoSync(addon.url)
+    } else if (selectedSubtitleIndex >= 0) {
+        playerController?.selectSubtitleTrack(selectedSubtitleIndex)
+    }
+}
+
 internal fun PlayerScreenRuntime.updateTrackPreference(
     update: (PersistedPlayerTrackPreference) -> PersistedPlayerTrackPreference,
 ) {
