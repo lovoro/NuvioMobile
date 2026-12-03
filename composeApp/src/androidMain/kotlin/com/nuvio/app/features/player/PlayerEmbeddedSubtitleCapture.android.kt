@@ -105,6 +105,14 @@ internal object PlayerEmbeddedSubtitleCapture {
     @Volatile private var selectionGeneration: Long = 0L
     @Volatile private var selectedTrackKey: String? = null
     @Volatile private var targetTrackKey: String? = null
+    // Language family of a target track that has been judged Traditional in
+    // this session. Later target tracks of the same family (the next episode
+    // of a series, typically) start from that verdict instead of re-sampling
+    // from zero, so their first cues convert immediately. Only a Traditional
+    // verdict is carried: Simplified conversion applied to a genuinely
+    // Simplified track is a no-op, while carrying a Simplified verdict could
+    // wrongly suppress conversion for a whole Traditional track.
+    @Volatile private var traditionalLockedLanguageFamily: String? = null
     @Volatile private var configuredTargetLanguage: String = ""
     @Volatile private var playbackPositionMsProvider: (() -> Long)? = null
     private const val PLAYBACK_POSITION_REFRESH_INTERVAL_MS = 100L
@@ -300,6 +308,17 @@ internal object PlayerEmbeddedSubtitleCapture {
         val key = targetTrackKey ?: return null
         val entry = tracks[key] ?: return null
         return synchronized(entry.lock) { entry.traditionalDecision }
+    }
+
+    /** Coarse language family for the Traditional carry-over match. */
+    private fun languageFamily(language: String?): String? {
+        val normalized = language?.trim()?.lowercase()?.replace('_', '-') ?: return null
+        if (normalized.isEmpty()) return null
+        val base = normalized.substringBefore('-')
+        return when (base) {
+            "zh", "chi", "zho", "cmn", "yue", "chinese" -> "zh"
+            else -> base
+        }
     }
 
     /**
@@ -594,6 +613,21 @@ internal object PlayerEmbeddedSubtitleCapture {
         }
         val cueAdded = synchronized(entry.lock) {
             val cuesToStore = if (isTargetTrack) {
+                // Series carry-over: adopt this session's earlier Traditional
+                // verdict for the same language family unless this track's own
+                // metadata decides the script itself (an explicit Simplified
+                // label still wins; a Traditional one converts anyway).
+                if (entry.traditionalDecision == null &&
+                    traditionalLockedLanguageFamily != null &&
+                    traditionalLockedLanguageFamily == languageFamily(entry.language) &&
+                    OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                        samples = emptyList(),
+                        trackLanguage = entry.language,
+                        trackLabel = entry.label,
+                    ) == null
+                ) {
+                    entry.traditionalDecision = true
+                }
                 // Judge the script once for the whole track instead of per cue:
                 // per-cue detection missed Traditional cues containing no
                 // Traditional-only character, leaving them unconverted.
@@ -613,6 +647,7 @@ internal object PlayerEmbeddedSubtitleCapture {
                         trackLabel = entry.label,
                     )
                     if (entry.traditionalDecision == true) {
+                        traditionalLockedLanguageFamily = languageFamily(entry.language)
                         // Convert cues stored before the decision was locked.
                         val rebuilt = LinkedHashMap<String, LearningSubtitleCue>()
                         entry.cues.values.forEach { stored ->
