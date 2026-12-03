@@ -25,7 +25,10 @@ internal object DownloadSubtitles {
         val manifest = readManifest(storage)
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         if (manifest.complete && saved.size == manifest.tracks.size) return@withContext
-        var nextFileIndex = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
+        var nextFileIndex = (saved.maxOfOrNull { savedFileIndex(it.fileName) } ?: -1) + 1
+        // Series episodes carry their episode number in the subtitle file
+        // name ("3集-0.srt"); movies keep the plain numeric name ("0.srt").
+        val episodeFilePrefix = if (item.isEpisode) "${item.episodeNumber}集-" else ""
         val addonSubtitles = loadAddonSubtitles(item.subtitleRequests).map {
             StreamSubtitle(url = it.url, language = it.language, name = it.display)
         }
@@ -55,7 +58,7 @@ internal object DownloadSubtitles {
                 currentCoroutineContext().ensureActive()
                 if (body == null) continue
                 val extension = PlayerSubtitleCueParser.fileExtension(body, subtitle.url)
-                val fileName = "${nextFileIndex++}.$extension"
+                val fileName = "$episodeFilePrefix${nextFileIndex++}.$extension"
                 try {
                     storage.write(fileName, body)
                     saved += DownloadedSubtitle(subtitle.url, fileName, subtitle.language, subtitle.name)
@@ -80,6 +83,11 @@ internal object DownloadSubtitles {
             StreamSubtitle(url = uri, language = track.language, name = track.name)
         }
     }
+
+    // Recovers the numeric suffix of a saved subtitle file name, accepting
+    // both the plain form ("0.srt") and the episode form ("3集-0.srt").
+    private fun savedFileIndex(fileName: String): Int =
+        fileName.substringBefore('.').substringAfterLast('-').toIntOrNull() ?: -1
 
     private fun readManifest(storage: DownloadSubtitleStorage): SubtitleManifest =
         runCatching {
