@@ -37,6 +37,8 @@ internal object DoubleSubtitlesLocalTranslator {
     private const val MAX_RATE_LIMIT_RETRIES = 5
     private val TRANSIENT_RETRY_DELAYS_MS = longArrayOf(1_000L, 3_000L, 7_000L)
     private const val PRIORITY_CUE_COUNT = 50
+    private const val PRIORITY_CUES_BEFORE = 10
+    private const val PRIORITY_CUES_AFTER = 40
     private const val CACHE_DIRECTORY = "embedded_learning_subtitles"
     private const val MAX_MEMORY_CACHE_TRACKS = 6
     private val memoryCache = object : java.util.LinkedHashMap<String, Map<String, CachedSubtitle>>(8, 0.75f, true) {
@@ -275,8 +277,23 @@ internal object DoubleSubtitlesLocalTranslator {
         val backgroundCues: List<LearningSubtitleCue>
         if (usePriorityWindow) {
             val eligible = cues.filter { it.text.isNotBlank() && it.translationText.isNullOrBlank() }
-            val selected = eligible.sortedBy { kotlin.math.abs(it.startTimeMs - positionMs!!) }
-                .take(PRIORITY_CUE_COUNT).toSet()
+            // The priority window looks forward: the 10 nearest cues at or
+            // before the playback position (including the one playing) plus
+            // the next 40 after it. Near either end of the track the other
+            // side fills the window back up to PRIORITY_CUE_COUNT.
+            val position = positionMs!!
+            val before = eligible.filter { it.startTimeMs <= position }
+            val after = eligible.filter { it.startTimeMs > position }
+            val selected = (
+                before.takeLast(PRIORITY_CUES_BEFORE) + after.take(PRIORITY_CUES_AFTER)
+                ).toMutableSet()
+            if (selected.size < PRIORITY_CUE_COUNT) {
+                selected += after.drop(PRIORITY_CUES_AFTER).take(PRIORITY_CUE_COUNT - selected.size)
+            }
+            if (selected.size < PRIORITY_CUE_COUNT) {
+                selected += before.dropLast(PRIORITY_CUES_BEFORE).reversed()
+                    .take(PRIORITY_CUE_COUNT - selected.size)
+            }
             priorityCues = cues.filter { it in selected }.sortedBy { it.startTimeMs }
             // Background order is forward-first: cues at/after the priority
             // window (what the viewer is about to watch) translate before the
