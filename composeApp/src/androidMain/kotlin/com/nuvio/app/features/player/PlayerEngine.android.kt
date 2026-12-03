@@ -861,6 +861,46 @@ private fun ExoPlayerSurface(
                     learningSubtitleSelectionGeneration == selectionGeneration &&
                     learningSubtitlePrefetchTrackKey == trackKey
                 ) PlayerLearningSubtitleState.updateManualTranslationEnabled(blockedMessage == null, blockedMessage)
+                // Matroska extraction is impossible without a track number, but
+                // live-capture pairing does not need one: register the best-ranked
+                // configured-language target track so bilingual merging still works
+                // for non-MKV streams.
+                if (bilingualMergeEnabled &&
+                    learningSubtitleSelectionGeneration == selectionGeneration &&
+                    learningSubtitlePrefetchTrackKey == trackKey
+                ) {
+                    val pair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
+                    if (pair != null &&
+                        DoubleSubtitlesLocalTranslator.isSourceLanguageAllowed(context, format.language.orEmpty())
+                    ) {
+                        PlayerEmbeddedSubtitleCapture.beginTargetTrackLookup(pair.second)
+                        val liveTarget = exoPlayer.currentTracks.groups.asSequence()
+                            .filter { it.type == C.TRACK_TYPE_TEXT }
+                            .flatMap { group ->
+                                (0 until group.length).asSequence().map(group::getTrackFormat)
+                            }
+                            .filter { candidate -> candidate != format }
+                            .mapNotNull { candidate ->
+                                val rank = DoubleSubtitlesLocalTranslator.targetChineseTrackRank(
+                                    configuredTarget = pair.second,
+                                    trackLanguage = candidate.language,
+                                    trackLabel = candidate.label?.toString(),
+                                ) ?: return@mapNotNull null
+                                Triple(rank, candidate, candidate.label?.toString().orEmpty().lowercase())
+                            }
+                            .sortedWith(
+                                compareBy<Triple<Int, Format, String>> { it.first }
+                                    .thenBy { it.third },
+                            )
+                            .firstOrNull()?.second
+                        if (liveTarget != null &&
+                            learningSubtitleSelectionGeneration == selectionGeneration &&
+                            learningSubtitlePrefetchTrackKey == trackKey
+                        ) {
+                            PlayerEmbeddedSubtitleCapture.setTargetTrack(liveTarget, pair.second)
+                        }
+                    }
+                }
             }
             return
         }
@@ -993,9 +1033,12 @@ private fun ExoPlayerSurface(
                 .toList()
             val rankedTargets = availableTextTracks.mapNotNull { candidate ->
                 val candidateTrackNumber = candidate.id?.toIntOrNull()
-                if (candidateTrackNumber == null ||
-                    candidateTrackNumber == selectedTrackNumber ||
-                    candidate == format
+                // A candidate no longer needs a numeric Matroska TrackNumber to be
+                // ranked: the number only matters for the prefetcher. Live-capture
+                // pairing identifies the target by its capture key, so non-MKV
+                // streams (whose track ids are not plain numbers) can merge too.
+                if (candidate == format ||
+                    (candidateTrackNumber != null && candidateTrackNumber == selectedTrackNumber)
                 ) return@mapNotNull null
                 val rank = DoubleSubtitlesLocalTranslator.targetChineseTrackRank(
                     configuredTarget = languagePair.second,
@@ -1004,9 +1047,9 @@ private fun ExoPlayerSurface(
                 ) ?: return@mapNotNull null
                 Triple(rank, candidate, candidateTrackNumber)
             }.sortedWith(
-                compareBy<Triple<Int, Format, Int>> { it.first }
+                compareBy<Triple<Int, Format, Int?>> { it.first }
                     .thenBy { it.second.label?.toString().orEmpty().lowercase() }
-                    .thenBy { it.third },
+                    .thenBy { it.third ?: Int.MAX_VALUE },
             )
             rankedTargets.forEach { (rank, candidate, trackNumber) ->
                 Log.i(
@@ -1016,9 +1059,13 @@ private fun ExoPlayerSurface(
                         "configuredTarget=${languagePair.second}",
                 )
             }
-            val targetFormat = rankedTargets.firstOrNull()?.second
-            val targetTrackNumber = targetFormat?.id?.toIntOrNull()
-            if (targetTrackNumber == null) {
+            // Prefer a target the Matroska prefetcher can address (numeric track
+            // number). When none exists, the best-ranked target is still registered
+            // below so live capture can pair with it; only the prefetch is skipped.
+            val targetEntry = rankedTargets.firstOrNull { it.third != null } ?: rankedTargets.firstOrNull()
+            val targetFormat = targetEntry?.second
+            val targetTrackNumber = targetEntry?.third
+            if (targetFormat == null) {
                 Log.i(TAG, "No embedded target track for configured language=${languagePair.second}; falling back to source-only subtitle")
                 loadSourceOnly()
                 finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
@@ -1035,6 +1082,14 @@ private fun ExoPlayerSurface(
                 if (learningSubtitleSelectionGeneration == selectionGeneration) {
                     finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
                 }
+                return@launch
+            }
+            if (targetTrackNumber == null) {
+                // The target track has no Matroska track number, so the prefetcher
+                // cannot extract it. It stays registered for live-capture pairing,
+                // which is the merge channel for this stream.
+                Log.i(TAG, "Embedded target track ${targetFormat.id} has no numeric TrackNumber; live capture pairing only")
+                finishEmbeddedSubtitleCacheLookup(useCachedTrack = false)
                 return@launch
             }
             val bilingualCacheKey = PlayerEmbeddedSubtitleCache.bilingualCacheKey(
@@ -1075,7 +1130,7 @@ private fun ExoPlayerSurface(
                 TAG,
                 "Embedded bilingual track selection: configuredSource=${languagePair.first} " +
                     "configuredTarget=${languagePair.second} sourceTrack=$selectedTrackNumber " +
-                    "targetTrack=$targetTrackNumber targetRank=${rankedTargets.firstOrNull()?.first} " +
+                    "targetTrack=$targetTrackNumber targetRank=${targetEntry?.first} " +
                     "availableTextTracks=${availableTextTracks.joinToString { "${it.id}:${it.language}:${it.label}" }}",
             )
             val extraction = coroutineScope {
