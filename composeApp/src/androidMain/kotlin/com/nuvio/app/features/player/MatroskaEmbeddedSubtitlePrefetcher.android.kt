@@ -62,6 +62,14 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // When set, a selected S_HDMV/PGS track is decoded into image cues whose PNG files are
         // written under this directory. Null keeps the historical text-only behaviour.
         pgsImageDirectory: File? = null,
+        // Live capture's locked whole-track Traditional decision for the target
+        // track, when it has one. Live capture starts earlier and sees the
+        // player's track metadata, so its decision is authoritative: whenever
+        // this returns non-null the prefetcher adopts it instead of voting on
+        // its own samples. The two pipelines deciding independently could
+        // disagree, and the extraction result replacing the live list then
+        // flipped every translation between Simplified and Traditional.
+        externalTraditionalDecision: (() -> Boolean?)? = null,
     ): LoadResult {
         val isHttp = url.startsWith("http://", true) || url.startsWith("https://", true)
         if (selectedTrackNumber == null || selectedTrackNumber <= 0 || !isHttp) {
@@ -73,14 +81,14 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         return withContext(Dispatchers.IO) {
             val result = withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
                 try {
-                    val first = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
+                    val first = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory, externalTraditionalDecision)
                     // Cold-start fallback: a first attempt right after install (or on a
                     // cold server connection) can fail a step outright and return nothing,
                     // while an immediate retry succeeds. Retry exactly once, and only on
                     // a total failure — a partial result keeps the historical behaviour.
                     if (first.cues.isEmpty() && !first.isComplete) {
                         Log.w(TAG, "Extraction returned no cues; retrying once")
-                        val second = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory)
+                        val second = loadInternal(url, headers, selectedTrackNumber, targetTrackNumber, targetLanguage, currentPositionMs, onPartialCues, pgsImageDirectory, externalTraditionalDecision)
                         if (second.cues.isNotEmpty() || second.isComplete) second else first
                     } else {
                         first
@@ -111,6 +119,7 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         currentPositionMs: () -> Long,
         onPartialCues: (List<LearningSubtitleCue>, Boolean) -> Unit,
         pgsImageDirectory: File? = null,
+        externalTraditionalDecision: (() -> Boolean?)? = null,
     ): LoadResult {
         val budget = Budget()
         Log.d(TAG, "Step 1: requesting initial HTTP byte range")
@@ -348,11 +357,12 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
                     }
                     pgsTargetCues += newTargetCues
                     if (pgsTargetTraditionalDecision == null && pgsTargetCues.isNotEmpty()) {
-                        val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                            samples = pgsTargetCues.take(80).map { it.text },
-                            trackLanguage = targetTrackInfo.language,
-                            trackLabel = targetTrackInfo.label,
-                        )
+                        val resolved = externalTraditionalDecision?.invoke()
+                            ?: OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                                samples = pgsTargetCues.take(80).map { it.text },
+                                trackLanguage = targetTrackInfo.language,
+                                trackLabel = targetTrackInfo.label,
+                            )
                         if (resolved != null) {
                             pgsTargetTraditionalDecision = resolved
                             if (resolved) {
@@ -479,11 +489,12 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             allSourceCues += sourceCues
             allTargetCues += targetCues
             if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
-                val resolved = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                    samples = allTargetCues.take(80).map { it.text },
-                    trackLanguage = targetTrackInfo?.language,
-                    trackLabel = targetTrackInfo?.label,
-                )
+                val resolved = externalTraditionalDecision?.invoke()
+                    ?: OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                        samples = allTargetCues.take(80).map { it.text },
+                        trackLanguage = targetTrackInfo?.language,
+                        trackLabel = targetTrackInfo?.label,
+                    )
                 if (resolved != null) {
                     targetTraditionalDecision = resolved
                     if (resolved) {
@@ -561,6 +572,26 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
             // PGS step 2 final pass: pair whatever is left (same as the text pipeline's
             // final pass, nearest fallback allowed) and attach the translations.
             if (targetTrack != null && targetTrackInfo != null && pgsTargetCues.isNotEmpty()) {
+                if (pgsTargetTraditionalDecision == null) {
+                    // Adopt live capture's locked decision first, like the
+                    // text pipeline; per-cue guessing is the last resort.
+                    val external = externalTraditionalDecision?.invoke()
+                    if (external != null) {
+                        pgsTargetTraditionalDecision = external
+                        if (external) {
+                            val convertedTargets = pgsTargetCues.map { cue ->
+                                cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                            }
+                            pgsTargetCues.clear()
+                            pgsTargetCues += convertedTargets
+                            val convertedConsumed = pgsConsumedTargetCues.map { cue ->
+                                cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                            }
+                            pgsConsumedTargetCues.clear()
+                            pgsConsumedTargetCues += convertedConsumed
+                        }
+                    }
+                }
                 if (pgsTargetTraditionalDecision == null) {
                     val fallback = pgsTargetCues.map { cue ->
                         cue.copy(
@@ -644,6 +675,26 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         // The same cue can be exposed by neighboring/overlapping Cluster indexes with
         // slightly shifted timestamps. Collapse only same-text cues whose intervals overlap
         // and whose start times are close; repeated dialogue at a later time stays separate.
+        if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
+            // Last chance to adopt live capture's locked decision before
+            // falling back to per-cue guesses below.
+            val external = externalTraditionalDecision?.invoke()
+            if (external != null) {
+                targetTraditionalDecision = external
+                if (external) {
+                    val convertedTargets = allTargetCues.map { cue ->
+                        cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                    }
+                    allTargetCues.clear()
+                    allTargetCues += convertedTargets
+                    val convertedConsumed = consumedTargetCues.map { cue ->
+                        cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                    }
+                    consumedTargetCues.clear()
+                    consumedTargetCues += convertedConsumed
+                }
+            }
+        }
         if (targetTraditionalDecision == null && allTargetCues.isNotEmpty()) {
             val fallback = allTargetCues.map { cue ->
                 cue.copy(

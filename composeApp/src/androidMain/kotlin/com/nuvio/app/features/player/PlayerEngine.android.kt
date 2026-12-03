@@ -1148,6 +1148,7 @@ private fun ExoPlayerSurface(
                         selectedTrackNumber = selectedTrackNumber,
                         targetTrackNumber = targetTrackNumber,
                         targetLanguage = languagePair.second,
+                        externalTraditionalDecision = { PlayerEmbeddedSubtitleCapture.lockedTargetTraditionalDecision() },
                         currentPositionMs = { exoPlayer.currentPosition },
                         onPartialCues = { partialCues, isPlaybackPriority ->
                             if (

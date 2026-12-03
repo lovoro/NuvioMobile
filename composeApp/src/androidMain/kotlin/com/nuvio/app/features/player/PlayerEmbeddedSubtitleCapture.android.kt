@@ -288,6 +288,21 @@ internal object PlayerEmbeddedSubtitleCapture {
     }
 
     /**
+     * The whole-track Traditional decision live capture has locked for the
+     * registered target track, if any. The Matroska prefetcher consults this
+     * before voting on its own samples: live capture starts earlier and sees
+     * the player's track metadata, so its decision is the shared one — the
+     * two pipelines deciding independently could disagree, and the extraction
+     * result replacing the live list then flipped displayed translations
+     * between Simplified and Traditional.
+     */
+    fun lockedTargetTraditionalDecision(): Boolean? {
+        val key = targetTrackKey ?: return null
+        val entry = tracks[key] ?: return null
+        return synchronized(entry.lock) { entry.traditionalDecision }
+    }
+
+    /**
      * Source subtitles are always displayable. If a target track has actually been selected,
      * attach translations when matching cues are available; never hide the source while waiting.
      */
