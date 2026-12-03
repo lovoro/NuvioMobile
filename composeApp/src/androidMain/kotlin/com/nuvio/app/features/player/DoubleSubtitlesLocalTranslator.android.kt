@@ -278,7 +278,17 @@ internal object DoubleSubtitlesLocalTranslator {
             val selected = eligible.sortedBy { kotlin.math.abs(it.startTimeMs - positionMs!!) }
                 .take(PRIORITY_CUE_COUNT).toSet()
             priorityCues = cues.filter { it in selected }.sortedBy { it.startTimeMs }
-            backgroundCues = cues.filter { it !in selected }
+            // Background order is forward-first: cues at/after the priority
+            // window (what the viewer is about to watch) translate before the
+            // cues earlier in the track (already watched or skipped past).
+            val windowStartMs = priorityCues.firstOrNull()?.startTimeMs
+            backgroundCues = if (windowStartMs == null) {
+                cues.filter { it !in selected }
+            } else {
+                val remaining = cues.filter { it !in selected }
+                remaining.filter { it.startTimeMs >= windowStartMs } +
+                    remaining.filter { it.startTimeMs < windowStartMs }
+            }
         } else {
             priorityCues = cues
             backgroundCues = emptyList()
