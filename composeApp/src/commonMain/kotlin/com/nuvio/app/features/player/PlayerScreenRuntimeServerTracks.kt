@@ -104,16 +104,34 @@ private fun PlayerScreenRuntime.restartServerStream(
     failureMessage: StringResource,
     restart: suspend (String) -> ServerPlaybackSession?,
 ) {
-    if (serverTrackSwitchJob?.isActive == true) return
+    // A newer switch supersedes one still in flight instead of being silently
+    // ignored: the previous job is cancelled and its generation invalidated,
+    // so a slow result that still returns is dropped below, never applied.
+    val switchGeneration = ++serverTrackSwitchGeneration
+    serverTrackSwitchJob?.cancel()
     val url = activeSourceUrl
     val positionMs = if (initialSeekApplied) playbackSnapshot.positionMs.coerceAtLeast(0L) else activeInitialPositionMs
+    // The track selection as this switch leaves it. Any later selection (an
+    // addon subtitle, an embedded track, another server track) changes one of
+    // these, which marks this switch's late result as stale: applying it
+    // would reload the stream and overwrite the subtitle the user has
+    // already moved on to.
+    val selectedAudioAtStart = selectedAudioIndex
+    val selectedSubtitleAtStart = selectedSubtitleIndex
+    val selectedAddonAtStart = selectedAddonSubtitleId
     serverTrackSwitchJob = scope.launch {
         val playback = restart(url)
         if (playback == null) {
             NuvioToastController.show(getString(failureMessage))
             return@launch
         }
-        if (activeSourceUrl != url) {
+        if (
+            switchGeneration != serverTrackSwitchGeneration ||
+            activeSourceUrl != url ||
+            selectedAudioIndex != selectedAudioAtStart ||
+            selectedSubtitleIndex != selectedSubtitleAtStart ||
+            selectedAddonSubtitleId != selectedAddonAtStart
+        ) {
             ServerPlayback.stop(playback.url)
             return@launch
         }
