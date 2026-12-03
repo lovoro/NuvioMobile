@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -356,7 +358,7 @@ internal object DoubleSubtitlesLocalTranslator {
                     val batchId = sha256("$trackCacheKey|$phase|$chunkIndex|" + chunkIds.joinToString("|")).take(32)
                     val requestJson = JSONObject().put("batchId", batchId).put("subtitles", requestCues).toString()
                     val requestBody = requestJson.toRequestBody("application/json; charset=utf-8".toMediaType())
-                    val request = Request.Builder().url(endpoint).header("Accept", "application/json")
+                    val request = Request.Builder().url(endpoint).header("Accept", "application/x-ndjson")
                         .post(requestBody).build()
                     val requestUrl = request.url.toString()
                     val requestHeaders = request.headers.toMultimap().entries.joinToString("\n") { (name, values) ->
@@ -367,6 +369,7 @@ internal object DoubleSubtitlesLocalTranslator {
                     val batchTranslations = linkedMapOf<String, CachedSubtitle>()
                     var translatedInResponse = 0
                     var responseItemCount = 0
+                    var streamedDelivery = false
                     val requestStartedAtNanos = System.nanoTime()
                     client.newCall(request).execute().use { response ->
                         val responseHeadersAtNanos = System.nanoTime()
@@ -375,7 +378,63 @@ internal object DoubleSubtitlesLocalTranslator {
                             "$phaseLabel：第 ${chunkIndex + 1}/${totalChunks} 批收到 HTTP 响应头",
                             "HTTP ${response.code}，等待 ${headerWaitMs} ms"
                         )
-                        val responseText = response.body?.string().orEmpty()
+                        val responseBody = response.body
+                        // Newer addons answer the NDJSON request with one
+                        // {"id","text"} line per cue, flushed as each cue is
+                        // translated. Anything else (older addon, gateway
+                        // fallback) keeps the whole-body JSON path below.
+                        val isNdjsonStream = response.isSuccessful &&
+                            !PlayerLearningSubtitleState.rawResponseInspectionMode &&
+                            responseBody?.contentType()?.toString()
+                                ?.contains("application/x-ndjson", ignoreCase = true) == true
+                        var streamFailure: String? = null
+                        val responseText: String
+                        if (isNdjsonStream) {
+                            streamedDelivery = true
+                            val raw = StringBuilder()
+                            val source = responseBody!!.source()
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val line = source.readUtf8Line() ?: break
+                                if (raw.isNotEmpty()) raw.append('\n')
+                                raw.append(line)
+                                if (line.isBlank()) continue
+                                val item = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                                when {
+                                    item.has("error") -> {
+                                        streamFailure = item.optString("error")
+                                            .ifBlank { "Translation stream failed" }
+                                        break
+                                    }
+                                    item.optBoolean("done", false) -> Unit
+                                    else -> {
+                                        val id = item.optString("id")
+                                        val translatedText = item.optString("text").trim()
+                                        val sourceCue = sourceCuesById[id]
+                                        if (sourceCue != null && translatedText.isNotBlank() &&
+                                            batchTranslations.put(
+                                                id,
+                                                CachedSubtitle(sourceCue.startTimeMs, sourceCue.endTimeMs, sourceCue.text, translatedText),
+                                            ) == null
+                                        ) {
+                                            translatedInResponse++
+                                            responseItemCount++
+                                            val delivered = resultMutex.withLock {
+                                                translations[id] = CachedSubtitle(
+                                                    sourceCue.startTimeMs, sourceCue.endTimeMs, sourceCue.text, translatedText,
+                                                )
+                                                writeCache(cacheFile, translations.toMap(), configId)
+                                                sourceCue.copy(translationText = translatedText)
+                                            }
+                                            onBatchTranslated(listOf(delivered))
+                                        }
+                                    }
+                                }
+                            }
+                            responseText = raw.toString()
+                        } else {
+                            responseText = responseBody?.string().orEmpty()
+                        }
                         val bodyReadFinishedAtNanos = System.nanoTime()
                         val bodyReadMs = (bodyReadFinishedAtNanos - responseHeadersAtNanos) / 1_000_000
                         val totalRequestMs = (bodyReadFinishedAtNanos - requestStartedAtNanos) / 1_000_000
@@ -402,23 +461,28 @@ internal object DoubleSubtitlesLocalTranslator {
                         if (!response.isSuccessful) {
                             throw TranslationHttpException(response.code, "Double Subtitles returned HTTP ${response.code}: $responseText")
                         }
-                        val payload = JSONObject(responseText)
-                        if (!payload.optBoolean("success", false)) {
-                            error(payload.optString("error").ifBlank { "Translation request failed" })
-                        }
-                        val result = payload.optJSONArray("translations") ?: JSONArray()
-                        responseItemCount = result.length()
-                        for (index in 0 until result.length()) {
-                            val item = result.optJSONObject(index) ?: continue
-                            val id = item.optString("id")
-                            val translatedText = item.optString("text").trim()
-                            val sourceCue = sourceCuesById[id]
-                            if (sourceCue != null && translatedText.isNotBlank()) {
-                                val previous = batchTranslations.put(id, CachedSubtitle(sourceCue.startTimeMs, sourceCue.endTimeMs, sourceCue.text, translatedText))
-                                if (previous == null) translatedInResponse++
+                        if (isNdjsonStream) {
+                            streamFailure?.let { failure -> error(failure) }
+                            if (translatedInResponse == 0) error("Translation API returned success but no usable translated cues")
+                        } else {
+                            val payload = JSONObject(responseText)
+                            if (!payload.optBoolean("success", false)) {
+                                error(payload.optString("error").ifBlank { "Translation request failed" })
                             }
+                            val result = payload.optJSONArray("translations") ?: JSONArray()
+                            responseItemCount = result.length()
+                            for (index in 0 until result.length()) {
+                                val item = result.optJSONObject(index) ?: continue
+                                val id = item.optString("id")
+                                val translatedText = item.optString("text").trim()
+                                val sourceCue = sourceCuesById[id]
+                                if (sourceCue != null && translatedText.isNotBlank()) {
+                                    val previous = batchTranslations.put(id, CachedSubtitle(sourceCue.startTimeMs, sourceCue.endTimeMs, sourceCue.text, translatedText))
+                                    if (previous == null) translatedInResponse++
+                                }
+                            }
+                            if (translatedInResponse == 0) error("Translation API returned success but no usable translated cues")
                         }
-                        if (translatedInResponse == 0) error("Translation API returned success but no usable translated cues")
                     }
                     PlayerLearningSubtitleState.recordTranslationDiagnostic("$phaseLabel：第 ${chunkIndex + 1}/${totalChunks} 批解析响应完成", "匹配译文 $translatedInResponse/${pendingChunk.size} 条")
                     Log.i(TAG, "Translation response parsed: phase=$phase index=${chunkIndex + 1}/$totalChunks batchId=$batchId responseItems=$responseItemCount matched=$translatedInResponse requested=${pendingChunk.size} missing=${pendingChunk.size-translatedInResponse}")
@@ -429,7 +493,10 @@ internal object DoubleSubtitlesLocalTranslator {
                             batchTranslations[id]?.translatedText?.takeIf(String::isNotBlank)?.let { cue.copy(translationText = it) }
                         }
                     }
-                    if (translatedBatch.isNotEmpty()) {
+                    if (streamedDelivery) {
+                        PlayerLearningSubtitleState.recordTranslationDiagnostic("$phaseLabel：第 ${chunkIndex + 1}/${totalChunks} 批流式回写完成", "逐条回写 $translatedInResponse 条")
+                        Log.i(TAG, "Translation stream delivered per cue: phase=$phase index=${chunkIndex + 1}/$totalChunks batchId=$batchId delivered=$translatedInResponse")
+                    } else if (translatedBatch.isNotEmpty()) {
                         Log.i(TAG, "Translation callback dispatching: phase=$phase index=${chunkIndex + 1}/$totalChunks batchId=$batchId translated=${translatedBatch.size}")
                         onBatchTranslated(translatedBatch)
                         PlayerLearningSubtitleState.recordTranslationDiagnostic("$phaseLabel：第 ${chunkIndex + 1}/${totalChunks} 批回调完成")
