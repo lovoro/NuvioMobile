@@ -231,3 +231,4 @@ internal fun Modifier.playerSurfaceDragGestures(
             }
         }
     }
+
