@@ -221,6 +221,15 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         else -> Modifier.fillMaxSize()
     }
     val panelModifier = if (fold != null) Modifier.fillMaxSize().padding(top = fold.bottom) else Modifier.fillMaxSize()
+    // Surface drag gestures (brightness/volume/seek) only apply inside the
+    // video area; below it the learning panel owns vertical drags (scrolling).
+    val dragGestureAreaHeightPx = with(density) {
+        when {
+            fold != null -> fold.top.toPx()
+            learningMode -> learningVideoHeight.toPx()
+            else -> null
+        }
+    }
     val playbackGesturesEnabled = initialLoadCompleted && errorMessage == null
     val keyFocusRequester = remember { FocusRequester() }
     LaunchedEffect(keyFocusRequester) {
@@ -277,6 +286,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 clearLiveGestureFeedbackState = gestureCallbacks.clearLiveGestureFeedback,
                 revealLockedOverlayState = gestureCallbacks.revealLockedOverlay,
                 commitHorizontalSeekState = gestureCallbacks.commitHorizontalSeek,
+                gestureAreaHeightPx = dragGestureAreaHeightPx,
             ),
     ) {
         val playerSurfaceSourceUrl = if (isP2pPlaybackActive) p2pResolvedSourceUrl else activeSourceUrl

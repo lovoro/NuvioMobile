@@ -61,6 +61,7 @@ internal fun Modifier.playerSurfaceDragGestures(
     clearLiveGestureFeedbackState: State<() -> Unit>,
     revealLockedOverlayState: State<() -> Unit>,
     commitHorizontalSeekState: State<(Long) -> Unit>,
+    gestureAreaHeightPx: Float? = null,
 ): Modifier =
     pointerInput(
         gestureController,
@@ -68,10 +69,18 @@ internal fun Modifier.playerSurfaceDragGestures(
         sideGestureSystemEdgeExclusionPx,
         horizontalSeekSystemEdgeExclusionPx,
         playbackGesturesEnabled,
+        gestureAreaHeightPx,
     ) {
         if (!playbackGesturesEnabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown()
+            // When the video occupies only part of the screen (learning mode,
+            // fold layout), drags starting below the video area belong to the
+            // content there: scrolling the subtitle list must not change the
+            // brightness/volume or start a seek.
+            if (gestureAreaHeightPx != null && down.position.y > gestureAreaHeightPx) {
+                return@awaitEachGesture
+            }
             if (playerControlsLockedState.value) {
                 return@awaitEachGesture
             }
