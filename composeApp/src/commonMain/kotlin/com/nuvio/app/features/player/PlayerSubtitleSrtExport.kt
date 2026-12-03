@@ -36,11 +36,23 @@ private fun formatSrtTimestamp(timeMs: Long): String {
         millis.toString().padStart(3, '0')
 }
 
-internal fun learningSubtitleSrtFileName(title: String): String {
+internal fun learningSubtitleSrtFileName(
+    title: String,
+    seasonNumber: Int? = null,
+    episodeNumber: Int? = null,
+): String {
     val safeTitle = title
         .replace(Regex("""[\\/:*?"<>|]"""), "_")
         .trim()
         .take(100)
         .ifBlank { "subtitles" }
-    return "$safeTitle.srt"
+    // Series exports carry their season/episode ("Bluey S1-E3.srt") so
+    // episodes of the same show do not overwrite each other; movies keep
+    // the plain title.
+    val episodeSuffix = if (seasonNumber != null && episodeNumber != null) {
+        " S$seasonNumber-E$episodeNumber"
+    } else {
+        ""
+    }
+    return "$safeTitle$episodeSuffix.srt"
 }

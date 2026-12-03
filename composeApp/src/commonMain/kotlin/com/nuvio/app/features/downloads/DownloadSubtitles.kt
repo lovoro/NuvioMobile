@@ -25,10 +25,7 @@ internal object DownloadSubtitles {
         val manifest = readManifest(storage)
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         if (manifest.complete && saved.size == manifest.tracks.size) return@withContext
-        var nextFileIndex = (saved.maxOfOrNull { savedFileIndex(it.fileName) } ?: -1) + 1
-        // Series episodes carry their season/episode in the subtitle file
-        // name ("S1-E3-0.srt"); movies keep the plain numeric name ("0.srt").
-        val episodeFilePrefix = if (item.isEpisode) "S${item.seasonNumber}-E${item.episodeNumber}-" else ""
+        var nextFileIndex = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
         val addonSubtitles = loadAddonSubtitles(item.subtitleRequests).map {
             StreamSubtitle(url = it.url, language = it.language, name = it.display)
         }
@@ -58,7 +55,7 @@ internal object DownloadSubtitles {
                 currentCoroutineContext().ensureActive()
                 if (body == null) continue
                 val extension = PlayerSubtitleCueParser.fileExtension(body, subtitle.url)
-                val fileName = "$episodeFilePrefix${nextFileIndex++}.$extension"
+                val fileName = "${nextFileIndex++}.$extension"
                 try {
                     storage.write(fileName, body)
                     saved += DownloadedSubtitle(subtitle.url, fileName, subtitle.language, subtitle.name)
@@ -83,11 +80,6 @@ internal object DownloadSubtitles {
             StreamSubtitle(url = uri, language = track.language, name = track.name)
         }
     }
-
-    // Recovers the numeric suffix of a saved subtitle file name, accepting
-    // both the plain form ("0.srt") and the episode form ("S1-E3-0.srt").
-    private fun savedFileIndex(fileName: String): Int =
-        fileName.substringBefore('.').substringAfterLast('-').toIntOrNull() ?: -1
 
     private fun readManifest(storage: DownloadSubtitleStorage): SubtitleManifest =
         runCatching {

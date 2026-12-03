@@ -491,7 +491,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         onDownloadSubtitleClick = {
                             val srt = buildLearningSubtitleSrt(PlayerLearningSubtitleState.cues)
                             if (srt.isNotBlank()) {
-                                exportSubtitleSrt(learningSubtitleSrtFileName(title), srt)
+                                exportSubtitleSrt(
+                                    learningSubtitleSrtFileName(title, activeSeasonNumber, activeEpisodeNumber),
+                                    srt,
+                                )
                             }
                         },
                     )
