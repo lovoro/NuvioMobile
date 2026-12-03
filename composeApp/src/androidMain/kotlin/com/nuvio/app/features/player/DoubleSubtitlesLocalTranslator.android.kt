@@ -270,7 +270,7 @@ internal object DoubleSubtitlesLocalTranslator {
 
         val positionMs = priorityPositionMs
         val isExternalTrack = trackCacheKey.startsWith("external|", ignoreCase = true)
-        val usePriorityWindow = positionMs != null && !isExternalTrack
+        val usePriorityWindow = positionMs != null
         val priorityCues: List<LearningSubtitleCue>
         val backgroundCues: List<LearningSubtitleCue>
         if (usePriorityWindow) {
@@ -318,11 +318,12 @@ internal object DoubleSubtitlesLocalTranslator {
             return result
         }
 
-        // External subtitle files retain full-track ordering; embedded tracks prioritize 50 nearby cues.
+        // All tracks prioritize the cues nearest the playback position first;
+        // the rest of the track follows in order as the background phase.
         val phaseOneBatches = buildChunks(priorityMissing)
         val scheduleScope = when {
-            isExternalTrack -> "full-track-external"
             usePriorityWindow -> "nearby-50-first"
+            isExternalTrack -> "full-track-external"
             else -> "full-track"
         }
         PlayerLearningSubtitleState.recordTranslationDiagnostic(
