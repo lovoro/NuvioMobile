@@ -26,9 +26,9 @@ internal object DownloadSubtitles {
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         if (manifest.complete && saved.size == manifest.tracks.size) return@withContext
         var nextFileIndex = (saved.maxOfOrNull { savedFileIndex(it.fileName) } ?: -1) + 1
-        // Series episodes carry their episode number in the subtitle file
-        // name ("3集-0.srt"); movies keep the plain numeric name ("0.srt").
-        val episodeFilePrefix = if (item.isEpisode) "${item.episodeNumber}集-" else ""
+        // Series episodes carry their season/episode in the subtitle file
+        // name ("S1-E3-0.srt"); movies keep the plain numeric name ("0.srt").
+        val episodeFilePrefix = if (item.isEpisode) "S${item.seasonNumber}-E${item.episodeNumber}-" else ""
         val addonSubtitles = loadAddonSubtitles(item.subtitleRequests).map {
             StreamSubtitle(url = it.url, language = it.language, name = it.display)
         }
@@ -85,7 +85,7 @@ internal object DownloadSubtitles {
     }
 
     // Recovers the numeric suffix of a saved subtitle file name, accepting
-    // both the plain form ("0.srt") and the episode form ("3集-0.srt").
+    // both the plain form ("0.srt") and the episode form ("S1-E3-0.srt").
     private fun savedFileIndex(fileName: String): Int =
         fileName.substringBefore('.').substringAfterLast('-').toIntOrNull() ?: -1
 
