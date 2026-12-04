@@ -792,6 +792,19 @@ internal fun buildLearningSubtitlePrefixMaxEndMs(
 }
 
 /**
+ * The longest span a single cue may claim as currently playing in position
+ * lookups. Captured tracks occasionally carry one cue whose end time stretches
+ * across a long dialogue gap (a long-hanging source cue or a parser-stretched
+ * end); unbounded, that cue wins every gap lookup and the follow position
+ * keeps snapping back to it. The stored cue times are untouched — only the
+ * "is it playing now" judgement is bounded.
+ */
+private const val LEARNING_SUBTITLE_MAX_ACTIVE_SPAN_MS = 20_000L
+
+internal fun learningSubtitleEffectiveEndMs(cue: LearningSubtitleCue): Long =
+    minOf(cue.endTimeMs, cue.startTimeMs + LEARNING_SUBTITLE_MAX_ACTIVE_SPAN_MS)
+
+/**
  * Returns the most recently started cue active at [positionMs].
  *
  * [cues] must be sorted by startTimeMs and [prefixMaxEndMs] must be built for that same list.
@@ -821,7 +834,7 @@ internal fun findLearningSubtitleIndex(
     for (index in candidate downTo 0) {
         if (prefixMaxEndMs[index] <= positionMs) break
         val cue = cues[index]
-        if (cue.endTimeMs > positionMs) return index
+        if (learningSubtitleEffectiveEndMs(cue) > positionMs) return index
     }
     return -1
 }
@@ -1187,7 +1200,7 @@ internal fun findLearningSubtitleScrollIndex(
 
     val previous = cues[nextIndex - 1]
     val next = cues[nextIndex]
-    val distanceFromPrevious = (positionMs - previous.endTimeMs).coerceAtLeast(0L)
+    val distanceFromPrevious = (positionMs - learningSubtitleEffectiveEndMs(previous)).coerceAtLeast(0L)
     val distanceToNext = (next.startTimeMs - positionMs).coerceAtLeast(0L)
     return if (distanceToNext <= distanceFromPrevious) nextIndex else nextIndex - 1
 }

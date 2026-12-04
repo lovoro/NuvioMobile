@@ -1446,7 +1446,9 @@ private fun LandscapeLearningSubtitleOverlay(
     subtitleStyle: SubtitleStyleState,
     modifier: Modifier = Modifier,
 ) {
-    val cue = cues.firstOrNull { positionMs >= it.startTimeMs && positionMs < it.endTimeMs }
+    val cue = findLearningSubtitleIndex(cues, positionMs)
+        .takeIf { it >= 0 }
+        ?.let { cues[it] }
         ?: return
     Box(
         modifier = modifier.padding(horizontal = 24.dp, vertical = 26.dp),
