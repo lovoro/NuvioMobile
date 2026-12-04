@@ -35,9 +35,13 @@ actual fun LockPlayerToPortrait(enabled: Boolean): Boolean {
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val inMultiWindow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInMultiWindowMode
     // Remember whether learning mode was enabled at any point during this player session.
-    // Turning the mode off must not make the app return to landscape when the player closes.
+    // It only decides what orientation is restored when the player closes (see
+    // onDispose below). While the player is open, the portrait request follows
+    // the current mode: exiting learning mode must hand orientation back to
+    // the landscape lock in a single rotation instead of fighting it back to
+    // portrait.
     val learningModeWasActive = remember(activity) { mutableStateOf(enabled) }
-    val shouldLockPortrait = enabled || learningModeWasActive.value
+    val shouldLockPortrait = enabled
 
     DisposableEffect(activity) {
         val previousOrientation = activity.requestedOrientation
