@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +73,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1458,9 +1461,13 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
  * Landscape learning mode: the player's own subtitle rendering is suppressed
  * upstream, and the learning pipeline's cue at the playhead is drawn over the
  * video instead — a single cue, like ordinary subtitles, but merged bilingual
- * (and converted) rather than the raw track. Bitmap tracks (PGS/VobSub) draw
- * their decoded images in the original colours; the panel's inversion filter
- * is for its light card only and is not applied here.
+ * (and converted) rather than the raw track. Text cues render through the
+ * app's styled subtitle renderer, so font, colours, background, outline and
+ * bottom position follow the user's subtitle style exactly; the only addition
+ * over the system look is the learning panel's word-by-word highlight on the
+ * source line. Bitmap tracks (PGS/VobSub) draw their decoded images in the
+ * original colours; the panel's inversion filter is for its light card only
+ * and is not applied here.
  */
 @Composable
 private fun LandscapeLearningSubtitleOverlay(
@@ -1474,11 +1481,14 @@ private fun LandscapeLearningSubtitleOverlay(
         ?.let { cues[it] }
         ?: return
     Box(
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+        modifier = modifier,
         contentAlignment = Alignment.BottomCenter,
     ) {
         if (cue.imagePath != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 AsyncImage(
                     model = cue.imagePath,
                     contentDescription = null,
@@ -1507,27 +1517,59 @@ private fun LandscapeLearningSubtitleOverlay(
             val sourceText = normalizeLearningSubtitleText(cue.text)
             val translationText = cue.translationText?.let(::normalizeLearningSubtitleText)
             if (sourceText.isBlank() && translationText.isNullOrBlank()) return
-            Column(
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (sourceText.isNotBlank()) {
-                    Text(
-                        text = sourceText,
-                        color = Color.White,
-                        fontSize = subtitleStyle.fontSizeSp.sp,
-                        textAlign = TextAlign.Center,
+            // The word range is computed in the coordinates of the joined
+            // highlightable lines; it only lines up with the full text when
+            // every line is highlightable, so mixed-script cues skip the
+            // highlight instead of risking a misplaced one.
+            val sourceLines = sourceText.split('\n')
+            val allLinesHighlightable = learningSubtitleHighlightableLines(sourceLines).all { it }
+            val activeWordRange = if (sourceText.isNotBlank() && allLinesHighlightable) {
+                findLearningSubtitleWordRange(
+                    text = sourceText,
+                    startTimeMs = cue.startTimeMs,
+                    endTimeMs = learningSubtitleEffectiveEndMs(cue),
+                    positionMs = positionMs,
+                )
+            } else {
+                null
+            }
+            val sourceAnnotated = buildAnnotatedString {
+                append(sourceText)
+                if (activeWordRange != null) {
+                    addStyle(
+                        SpanStyle(background = Color(0xFF3978C5)),
+                        activeWordRange.first,
+                        (activeWordRange.last + 1).coerceAtMost(sourceText.length),
                     )
                 }
-                if (!translationText.isNullOrBlank()) {
-                    Text(
-                        text = translationText,
-                        color = Color(0xFFB8BDC4),
-                        fontSize = (subtitleStyle.fontSizeSp - 3).coerceAtLeast(10).sp,
-                        textAlign = TextAlign.Center,
-                    )
+            }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Same bottom inset the styled overlay uses for native cues.
+                val bottomInset = maxHeight * (0.0533f + subtitleStyle.bottomOffset.coerceIn(0, 200) / 1000f)
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
+                    verticalArrangement = Arrangement.Bottom,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (sourceText.isNotBlank()) {
+                        StyledSubtitleText(
+                            text = sourceAnnotated,
+                            style = subtitleStyle,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (!translationText.isNullOrBlank()) {
+                        StyledSubtitleText(
+                            text = translationText,
+                            style = subtitleStyle.copy(
+                                fontSizeSp = (subtitleStyle.fontSizeSp - 3).coerceAtLeast(10),
+                                textColor = subtitleStyle.textColor.copy(
+                                    alpha = subtitleStyle.textColor.alpha * 0.75f,
+                                ),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
