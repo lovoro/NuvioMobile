@@ -1711,10 +1711,10 @@ private fun LandscapeLearningStyledText(
                     for (offset in fragmentStart..fragmentEnd) {
                         val charBox = layout.getBoundingBox(offset)
                         if (charBox.width <= 0f || charBox.height <= 0f) continue
-                        left = min(left, charBox.left)
-                        top = min(top, charBox.top)
-                        right = max(right, charBox.right)
-                        bottom = max(bottom, charBox.bottom)
+                        left = minOf(left, charBox.left)
+                        top = minOf(top, charBox.top)
+                        right = maxOf(right, charBox.right)
+                        bottom = maxOf(bottom, charBox.bottom)
                     }
                     if (left <= right && top <= bottom) {
                         drawRoundRect(
