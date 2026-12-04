@@ -804,6 +804,7 @@ private const val LEARNING_SUBTITLE_MAX_ACTIVE_SPAN_MS = 20_000L
 internal fun learningSubtitleEffectiveEndMs(cue: LearningSubtitleCue): Long =
     minOf(cue.endTimeMs, cue.startTimeMs + LEARNING_SUBTITLE_MAX_ACTIVE_SPAN_MS)
 
+
 /**
  * Returns the most recently started cue active at [positionMs].
  *
