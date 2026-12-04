@@ -73,8 +73,19 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1533,16 +1544,6 @@ private fun LandscapeLearningSubtitleOverlay(
             } else {
                 null
             }
-            val sourceAnnotated = buildAnnotatedString {
-                append(sourceText)
-                if (activeWordRange != null) {
-                    addStyle(
-                        SpanStyle(background = Color(0xFF3978C5)),
-                        activeWordRange.first,
-                        (activeWordRange.last + 1).coerceAtMost(sourceText.length),
-                    )
-                }
-            }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // Same bottom inset the styled overlay uses for native cues.
                 val bottomInset = maxHeight * (0.0533f + subtitleStyle.bottomOffset.coerceIn(0, 200) / 1000f)
@@ -1552,9 +1553,10 @@ private fun LandscapeLearningSubtitleOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (sourceText.isNotBlank()) {
-                        StyledSubtitleText(
-                            text = sourceAnnotated,
+                        LandscapeLearningStyledText(
+                            text = sourceText,
                             style = subtitleStyle,
+                            highlightRange = activeWordRange,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -1570,6 +1572,109 @@ private fun LandscapeLearningSubtitleOverlay(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The styled subtitle renderer with one addition for landscape learning
+ * mode: a rounded box around the currently spoken word, like the learning
+ * panel's. StyledSubtitleText draws the whole line in one canvas pass and
+ * exposes no per-word hook, so this mirrors its measuring and drawing and
+ * adds the box from the layout's own per-character bounds — one rect per
+ * line fragment, so a word that wraps still gets a correct box.
+ */
+@Composable
+private fun LandscapeLearningStyledText(
+    text: String,
+    style: SubtitleStyleState,
+    highlightRange: IntRange?,
+    modifier: Modifier = Modifier,
+) {
+    val fontFamily = rememberSubtitleFontFamily(style.appearance.fontId)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val paddingX = with(density) { 8.dp.toPx() }
+        val paddingY = with(density) { 4.dp.toPx() }
+        val maxTextWidth = (constraints.maxWidth - paddingX * 2).toInt().coerceAtLeast(1)
+        val textStyle = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = style.fontSizeSp.sp,
+            fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            textDirection = TextDirection.ContentOrLtr,
+        )
+        val layout = measurer.measure(
+            text = AnnotatedString(text),
+            style = textStyle,
+            constraints = Constraints(maxWidth = maxTextWidth),
+        )
+        val textHeight = with(density) { (layout.size.height + paddingY * 2).toDp() }
+        val radius = with(density) { style.appearance.backgroundRadius.dp.toPx() }
+        val outline = with(density) { style.outlineWidth.dp.toPx() } / 2f
+        val shadowSize = with(density) { style.appearance.shadowSize.dp.toPx() }
+        val boxStroke = with(density) { 1.5.dp.toPx() }
+        val boxPadX = with(density) { 3.dp.toPx() }
+        val boxPadY = with(density) { 1.dp.toPx() }
+        val boxRadius = with(density) { 7.dp.toPx() }
+        Canvas(
+            Modifier.fillMaxWidth().height(textHeight).semantics { this.text = AnnotatedString(text) },
+        ) {
+            val width = layout.size.width + paddingX * 2
+            val boxLeft = (size.width - width) / 2f
+            val origin = Offset(boxLeft + paddingX, paddingY)
+            drawRoundRect(
+                color = style.backgroundColor,
+                topLeft = Offset(boxLeft, 0f),
+                size = Size(width, size.height),
+                cornerRadius = CornerRadius(radius),
+            )
+            if (style.outlineEnabled && outline > 0) {
+                drawText(
+                    layout, color = style.outlineColor.copy(alpha = style.outlineColor.alpha * style.textColor.alpha),
+                    topLeft = origin, drawStyle = Stroke(outline * 2), shadow = Shadow.None,
+                )
+            }
+            drawText(
+                layout, color = style.textColor, topLeft = origin, drawStyle = Fill,
+                shadow = if (style.appearance.shadowEnabled) Shadow(
+                    color = Color.Black.copy(alpha = style.appearance.shadowOpacity / 100f * style.textColor.alpha),
+                    offset = Offset(shadowSize, shadowSize),
+                    blurRadius = shadowSize * 2,
+                ) else Shadow.None,
+            )
+            if (highlightRange != null && highlightRange.first <= highlightRange.last &&
+                highlightRange.first >= 0 && highlightRange.last < text.length
+            ) {
+                var fragmentStart = highlightRange.first
+                while (fragmentStart <= highlightRange.last) {
+                    val line = layout.getLineForOffset(fragmentStart)
+                    var fragmentEnd = fragmentStart
+                    while (fragmentEnd + 1 <= highlightRange.last &&
+                        layout.getLineForOffset(fragmentEnd + 1) == line
+                    ) {
+                        fragmentEnd++
+                    }
+                    val firstBox = layout.getBoundingBox(fragmentStart)
+                    val lastBox = layout.getBoundingBox(fragmentEnd)
+                    val top = minOf(firstBox.top, lastBox.top)
+                    drawRoundRect(
+                        color = Color(0xFF3978C5),
+                        topLeft = Offset(
+                            origin.x + firstBox.left - boxPadX,
+                            origin.y + top - boxPadY,
+                        ),
+                        size = Size(
+                            lastBox.right - firstBox.left + boxPadX * 2,
+                            maxOf(firstBox.bottom, lastBox.bottom) - top + boxPadY * 2,
+                        ),
+                        cornerRadius = CornerRadius(boxRadius),
+                        style = Stroke(width = boxStroke),
+                    )
+                    fragmentStart = fragmentEnd + 1
                 }
             }
         }
