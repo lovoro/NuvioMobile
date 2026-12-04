@@ -686,17 +686,8 @@ internal object PlayerEmbeddedSubtitleCapture {
             } else {
                 capturedCues
             }
+            val firstParserBatch = isSourceTrack && entry.parserCapturedCueCount == 0
             if (isSourceTrack) {
-                if (entry.parserCapturedCueCount == 0) {
-                    // Parser timing takes over: remove only estimated live-fallback records.
-                    // Prefetched and parser-produced records are not touched.
-                    entry.fallbackCueKeys.forEach { fallbackKey ->
-                        entry.cues.remove(fallbackKey)
-                        entry.pendingCues.remove(fallbackKey)
-                    }
-                    entry.fallbackCueKeys.clear()
-                    activeLiveSourceCues.clear()
-                }
                 entry.parserCapturedCueCount += capturedCues.size
             }
             var added = false
@@ -707,6 +698,34 @@ internal object PlayerEmbeddedSubtitleCapture {
                     if (isSourceTrack) entry.pendingCues[cueKey] = cue
                 }
                 entry.cues[cueKey] = cue
+            }
+            if (firstParserBatch) activeLiveSourceCues.clear()
+            if (isSourceTrack && entry.fallbackCueKeys.isNotEmpty()) {
+                // Parser timing takes over gradually: retire an estimated
+                // live-fallback record only once a parser-produced or
+                // prefetched record covers its interval, and re-check on
+                // every batch so later coverage retires what earlier batches
+                // could not. Uncovered fallback records stay as placeholders:
+                // a cue the viewer already saw must never vanish just
+                // because parser coverage has not reached it yet.
+                // Prefetched and parser-produced records are not touched.
+                val authoritativeCues =
+                    entry.cues.filterKeys { it !in entry.fallbackCueKeys }.values.toList()
+                val retiredKeys = entry.fallbackCueKeys.filter { fallbackKey ->
+                    val fallbackCue = entry.cues[fallbackKey] ?: return@filter true
+                    val durationMs =
+                        (fallbackCue.endTimeMs - fallbackCue.startTimeMs).coerceAtLeast(1L)
+                    val thresholdMs = minOf(500L, durationMs * 2L / 5L)
+                    authoritativeCues.any { other ->
+                        minOf(fallbackCue.endTimeMs, other.endTimeMs) -
+                            maxOf(fallbackCue.startTimeMs, other.startTimeMs) >= thresholdMs
+                    }
+                }
+                retiredKeys.forEach { retiredKey ->
+                    entry.cues.remove(retiredKey)
+                    entry.pendingCues.remove(retiredKey)
+                    entry.fallbackCueKeys.remove(retiredKey)
+                }
             }
             while (entry.cues.size > MAX_CUES_PER_TRACK) {
                 val firstKey = entry.cues.keys.firstOrNull() ?: break
