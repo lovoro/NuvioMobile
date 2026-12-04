@@ -495,7 +495,7 @@ private fun ExoPlayerSurface(
             },
             shouldStripSdhProvider = { currentSubtitleStyle.stripSdh },
             captureLearningCues = { cues, presentationTimeUs ->
-                if (PlayerSettingsRepository.uiState.value.englishLearningEnabled &&
+                if (PlayerSettingsRepository.uiState.value.learningDataActive &&
                     learningInternalSubtitleSelected.get() &&
                     !PlayerEmbeddedSubtitleCapture.hasSelectedTrackCues() &&
                     !embeddedSubtitleCacheRestored.get() &&
@@ -555,7 +555,7 @@ private fun ExoPlayerSurface(
                     ?.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                     ?.getTrackFormat(0)
                 if (
-                    PlayerSettingsRepository.uiState.value.englishLearningEnabled ||
+                    PlayerSettingsRepository.uiState.value.learningDataActive ||
                     sidecarControllerRef?.isSidecarActive() == true
                 ) {
                     emptyList()
@@ -1287,7 +1287,7 @@ private fun ExoPlayerSurface(
             getSubtitleDelayMs = { latestSubtitleDelayMs.value },
             getAudioDelayUs = audioDelayUs::get,
             presentCues = { cues ->
-                if (PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                if (PlayerSettingsRepository.uiState.value.learningDataActive) {
                     emptyList()
                 } else {
                     subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA)
@@ -1298,7 +1298,7 @@ private fun ExoPlayerSurface(
                 val selectionGeneration = sidecarLearningSelectionGeneration
                 val selectedSourceLanguage = sidecarLearningSourceLanguage
                 if (cues.isEmpty() || selectedUrl == null ||
-                    !PlayerSettingsRepository.uiState.value.englishLearningEnabled
+                    !PlayerSettingsRepository.uiState.value.learningDataActive
                 ) {
                     PlayerLearningSubtitleState.update(cues)
                 } else {
@@ -1335,7 +1335,7 @@ private fun ExoPlayerSurface(
             onLearningStatus = PlayerLearningSubtitleState::setStatus,
             onLearningSubtitleSelected = { url ->
                 val generation = ++sidecarLearningSelectionGeneration
-                if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                if (!PlayerSettingsRepository.uiState.value.learningDataActive) {
                     PlayerLearningSubtitleState.clear()
                 } else {
                     val (selectedSubtitleLanguage, languageLookup) = findSubtitleLanguageForLearning(url)
@@ -1592,7 +1592,7 @@ private fun ExoPlayerSurface(
                     }
                 }
                 if (
-                    PlayerSettingsRepository.uiState.value.englishLearningEnabled &&
+                    PlayerSettingsRepository.uiState.value.learningDataActive &&
                     learningSubtitleSelectionUrl == null &&
                     selectedExternalSubtitleMimeType == null &&
                     sidecarControllerRef?.isSidecarActive() != true
@@ -1888,7 +1888,7 @@ private fun ExoPlayerSurface(
                     learningInternalSubtitleSelected.set(
                         index >= 0 &&
                             requestedExternalMimeType == null &&
-                            PlayerSettingsRepository.uiState.value.englishLearningEnabled
+                            PlayerSettingsRepository.uiState.value.learningDataActive
                     )
                     PlayerLearningSubtitleState.clear()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
@@ -1902,7 +1902,7 @@ private fun ExoPlayerSurface(
                             .build()
                         return
                     }
-                    if (PlayerSettingsRepository.uiState.value.englishLearningEnabled) {
+                    if (PlayerSettingsRepository.uiState.value.learningDataActive) {
                         val selectedFormat = exoPlayer.currentTracks.groups
                             .asSequence()
                             .filter { it.type == C.TRACK_TYPE_TEXT }
@@ -2873,7 +2873,7 @@ private class NuvioLibmpvView(
     private var learningSubtitleGeneration = 0L
 
     private fun prepareLearningSubtitle(url: String, context: Context, scope: CoroutineScope) {
-        if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) return
+        if (!PlayerSettingsRepository.uiState.value.learningDataActive) return
         learningSubtitleLoadJob?.cancel()
         learningSubtitleGeneration += 1L
         val generation = learningSubtitleGeneration

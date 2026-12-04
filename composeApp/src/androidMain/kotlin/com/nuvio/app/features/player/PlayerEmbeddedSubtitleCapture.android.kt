@@ -471,7 +471,7 @@ internal object PlayerEmbeddedSubtitleCapture {
      * re-publish the same source interval with its matched translation.
      */
     fun captureLiveSourceCueGroup(texts: List<String>, positionMs: Long) {
-        if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) return
+        if (!PlayerSettingsRepository.uiState.value.learningDataActive) return
         val key = selectedTrackKey ?: return
         val timeMs = positionMs.coerceAtLeast(0L)
         val visibleTexts = texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -543,7 +543,7 @@ internal object PlayerEmbeddedSubtitleCapture {
         format: Format,
         timestampIsAbsolute: Boolean = false,
     ) {
-        if (!PlayerSettingsRepository.uiState.value.englishLearningEnabled) return
+        if (!PlayerSettingsRepository.uiState.value.learningDataActive) return
         val isSourceTrack = selectedTrackKey == key
         val isTargetTrack = targetTrackKey == key
         if (!isSourceTrack && !isTargetTrack) return

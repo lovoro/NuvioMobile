@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -395,6 +396,19 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     },
                 )
             }
+        }
+
+        if (playerSettingsUiState.landscapeLearningModeEnabled && !learningMode && !isInPip) {
+            LandscapeLearningSubtitleOverlay(
+                cues = PlayerLearningSubtitleState.cues,
+                positionMs = displayedPositionMs,
+                subtitleStyle = playerSettingsUiState.subtitleStyle,
+                modifier = if (fold != null) {
+                    Modifier.fillMaxWidth().height(fold.top)
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            )
         }
 
         if (learningMode && fold == null && !isInPip) {
@@ -1254,7 +1268,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             useCustomSubtitles = true
             preferredSubtitleSelectionApplied = true
             persistAddonSubtitlePreference(addon)
-            if (playerSettingsUiState.englishLearningEnabled) {
+            if (playerSettingsUiState.learningDataActive) {
                 PlayerLearningSubtitleState.beginLoading(addon.display)
             }
             attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
@@ -1416,6 +1430,84 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
     }
 }
 
+
+/**
+ * Landscape learning mode: the player's own subtitle rendering is suppressed
+ * upstream, and the learning pipeline's cue at the playhead is drawn over the
+ * video instead — a single cue, like ordinary subtitles, but merged bilingual
+ * (and converted) rather than the raw track. Bitmap tracks (PGS/VobSub) draw
+ * their decoded images in the original colours; the panel's inversion filter
+ * is for its light card only and is not applied here.
+ */
+@Composable
+private fun LandscapeLearningSubtitleOverlay(
+    cues: List<LearningSubtitleCue>,
+    positionMs: Long,
+    subtitleStyle: SubtitleStyleState,
+    modifier: Modifier = Modifier,
+) {
+    val cue = cues.firstOrNull { positionMs >= it.startTimeMs && positionMs < it.endTimeMs }
+        ?: return
+    Box(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (cue.imagePath != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AsyncImage(
+                    model = cue.imagePath,
+                    contentDescription = null,
+                    modifier = imageCueProportionalModifier(
+                        cue.imageWidthPx,
+                        cue.imageHeightPx,
+                        cue.imageCanvasWidthPx,
+                    ),
+                    contentScale = ContentScale.FillWidth,
+                )
+                if (cue.translationImagePath != null) {
+                    Spacer(Modifier.height(6.dp))
+                    AsyncImage(
+                        model = cue.translationImagePath,
+                        contentDescription = null,
+                        modifier = imageCueProportionalModifier(
+                            cue.translationImageWidthPx,
+                            cue.translationImageHeightPx,
+                            cue.translationImageCanvasWidthPx,
+                        ),
+                        contentScale = ContentScale.FillWidth,
+                    )
+                }
+            }
+        } else {
+            val sourceText = normalizeLearningSubtitleText(cue.text)
+            val translationText = cue.translationText?.let(::normalizeLearningSubtitleText)
+            if (sourceText.isBlank() && translationText.isNullOrBlank()) return
+            Column(
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (sourceText.isNotBlank()) {
+                    Text(
+                        text = sourceText,
+                        color = Color.White,
+                        fontSize = subtitleStyle.fontSizeSp.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                if (!translationText.isNullOrBlank()) {
+                    Text(
+                        text = translationText,
+                        color = Color(0xFFB8BDC4),
+                        fontSize = (subtitleStyle.fontSizeSp - 3).coerceAtLeast(10).sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun LearningSubtitlePanel(

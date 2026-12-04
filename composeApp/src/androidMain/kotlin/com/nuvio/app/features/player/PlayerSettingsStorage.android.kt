@@ -23,6 +23,7 @@ actual object PlayerSettingsStorage {
     private const val playbackBrightnessKey = "playback_brightness"
     private const val useLegacyPlayerLayoutKey = "use_legacy_player_layout"
     private const val englishLearningEnabledKey = "english_learning_enabled"
+    private const val landscapeLearningModeEnabledKey = "landscape_learning_mode_enabled"
     private const val bilingualSubtitleMergeEnabledKey = "bilingual_subtitle_merge_enabled"
     private const val automaticSubtitleTranslationEnabledKey = "automatic_subtitle_translation_enabled"
     private const val realTimeSubtitleTranslationEnabledKey = "real_time_subtitle_translation_enabled"
@@ -318,6 +319,16 @@ actual object PlayerSettingsStorage {
 
     actual fun saveEnglishLearningEnabled(enabled: Boolean) {
         preferences?.edit()?.putBoolean(ProfileScopedKey.of(englishLearningEnabledKey), enabled)?.apply()
+    }
+
+    actual fun loadLandscapeLearningModeEnabled(): Boolean? =
+        preferences?.let { sharedPreferences ->
+            val key = ProfileScopedKey.of(landscapeLearningModeEnabledKey)
+            if (sharedPreferences.contains(key)) sharedPreferences.getBoolean(key, true) else null
+        }
+
+    actual fun saveLandscapeLearningModeEnabled(enabled: Boolean) {
+        preferences?.edit()?.putBoolean(ProfileScopedKey.of(landscapeLearningModeEnabledKey), enabled)?.apply()
     }
 
     // These switches are app-wide, not scoped to a playback profile or individual video.

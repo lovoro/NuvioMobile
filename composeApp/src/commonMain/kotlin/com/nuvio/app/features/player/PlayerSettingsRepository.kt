@@ -35,6 +35,7 @@ fun snapToAllowedTimeout(value: Int): Int {
 data class PlayerSettingsUiState(
     val useLegacyPlayerLayout: Boolean = false,
     val englishLearningEnabled: Boolean = true,
+    val landscapeLearningModeEnabled: Boolean = true,
     val bilingualSubtitleMergeEnabled: Boolean = true,
     val automaticSubtitleTranslationEnabled: Boolean = false,
     val realTimeSubtitleTranslationEnabled: Boolean = false,
@@ -132,6 +133,14 @@ data class PlayerSettingsUiState(
     val iosGamma: Int = 0,
 )
 
+/**
+ * The learning data pipeline (capture, prefetch, merge) runs when either the
+ * portrait learning layout or the landscape learning mode is on. Layout and
+ * orientation decisions keep keying on englishLearningEnabled alone.
+ */
+val PlayerSettingsUiState.learningDataActive: Boolean
+    get() = englishLearningEnabled || landscapeLearningModeEnabled
+
 /** How many further sources falling back may try after the auto-selected one fails, by default and at most. */
 const val DEFAULT_SOURCE_FALLBACK_MAX_SOURCES = 3
 val SOURCE_FALLBACK_MAX_SOURCES_RANGE = 1..10
@@ -157,6 +166,7 @@ object PlayerSettingsRepository {
     private var hasLoaded = false
     private var useLegacyPlayerLayout = false
     private var englishLearningEnabled = true
+    private var landscapeLearningModeEnabled = true
     private var bilingualSubtitleMergeEnabled = true
     private var automaticSubtitleTranslationEnabled = false
     private var realTimeSubtitleTranslationEnabled = false
@@ -266,6 +276,7 @@ object PlayerSettingsRepository {
         hasLoaded = false
         useLegacyPlayerLayout = false
         englishLearningEnabled = true
+        landscapeLearningModeEnabled = true
         bilingualSubtitleMergeEnabled = true
         automaticSubtitleTranslationEnabled = false
         realTimeSubtitleTranslationEnabled = false
@@ -369,6 +380,7 @@ object PlayerSettingsRepository {
         hasLoaded = true
         useLegacyPlayerLayout = PlayerSettingsStorage.loadUseLegacyPlayerLayout() ?: false
         englishLearningEnabled = PlayerSettingsStorage.loadEnglishLearningEnabled() ?: true
+        landscapeLearningModeEnabled = PlayerSettingsStorage.loadLandscapeLearningModeEnabled() ?: true
         bilingualSubtitleMergeEnabled = PlayerSettingsStorage.loadBilingualSubtitleMergeEnabled() ?: true
         automaticSubtitleTranslationEnabled = PlayerSettingsStorage.loadAutomaticSubtitleTranslationEnabled() ?: false
         realTimeSubtitleTranslationEnabled = PlayerSettingsStorage.loadRealTimeSubtitleTranslationEnabled() ?: false
@@ -572,6 +584,14 @@ object PlayerSettingsRepository {
         englishLearningEnabled = enabled
         publish()
         PlayerSettingsStorage.saveEnglishLearningEnabled(enabled)
+    }
+
+    fun setLandscapeLearningModeEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (landscapeLearningModeEnabled == enabled) return
+        landscapeLearningModeEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveLandscapeLearningModeEnabled(enabled)
     }
 
     fun setBilingualSubtitleMergeEnabled(enabled: Boolean) {
@@ -1470,6 +1490,7 @@ object PlayerSettingsRepository {
         _uiState.value = PlayerSettingsUiState(
             useLegacyPlayerLayout = useLegacyPlayerLayout,
             englishLearningEnabled = englishLearningEnabled,
+            landscapeLearningModeEnabled = landscapeLearningModeEnabled,
             bilingualSubtitleMergeEnabled = bilingualSubtitleMergeEnabled,
             automaticSubtitleTranslationEnabled = automaticSubtitleTranslationEnabled,
             realTimeSubtitleTranslationEnabled = realTimeSubtitleTranslationEnabled,

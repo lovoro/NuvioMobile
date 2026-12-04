@@ -179,7 +179,7 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
                     selectedAddonSubtitleId = subtitle.selectionKey
                     selectedSubtitleIndex = -1
                     useCustomSubtitles = true
-                    if (playerSettingsUiState.englishLearningEnabled) {
+                    if (playerSettingsUiState.learningDataActive) {
                         PlayerLearningSubtitleState.beginLoading(subtitle.display)
                     }
                     if (!maybeAutoSyncRestoredSubtitleAtStart(subtitle.url)) { // AutoSync hook
@@ -312,7 +312,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
                 selectedAddonSubtitleId = primaryAddonMatch.selectionKey
                 selectedSubtitleIndex = -1
                 useCustomSubtitles = true
-                if (playerSettingsUiState.englishLearningEnabled) {
+                if (playerSettingsUiState.learningDataActive) {
                     PlayerLearningSubtitleState.beginLoading(primaryAddonMatch.display)
                 }
                 if (!maybeAutoSyncPreferredSubtitleAtStart(primaryAddonMatch)) { // AutoSync hook
@@ -359,7 +359,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             selectedAddonSubtitleId = forcedAddonMatch.selectionKey
             selectedSubtitleIndex = -1
             useCustomSubtitles = true
-            if (playerSettingsUiState.englishLearningEnabled) {
+            if (playerSettingsUiState.learningDataActive) {
                 PlayerLearningSubtitleState.beginLoading(forcedAddonMatch.display)
             }
             playerController?.setSubtitleUri(forcedAddonMatch.url)
@@ -401,7 +401,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         selectedAddonSubtitleId = addonMatch.selectionKey
         selectedSubtitleIndex = -1
         useCustomSubtitles = true
-        if (playerSettingsUiState.englishLearningEnabled) {
+        if (playerSettingsUiState.learningDataActive) {
             PlayerLearningSubtitleState.beginLoading(addonMatch.display)
         }
         if (!maybeAutoSyncPreferredSubtitleAtStart(addonMatch)) { // AutoSync hook

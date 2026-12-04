@@ -1212,6 +1212,8 @@
     <string name="settings_playback_section_player">PLAYER</string>
     <string name="settings_playback_language_learning">Language Learning</string>
     <string name="settings_playback_language_learning_description">Use a portrait learning layout with video above the selected subtitles. ExoPlayer only.</string>
+    <string name="settings_playback_landscape_learning_mode">Landscape Learning Mode</string>
+    <string name="settings_playback_landscape_learning_mode_description">In landscape, replace the player's subtitles with the learning mode's merged bilingual subtitles. ExoPlayer only.</string>
     <string name="settings_playback_section_skip_segments">SKIP SEGMENTS</string>
     <string name="settings_playback_section_stream_auto_play">STREAM AUTO-PLAY</string>
     <string name="settings_playback_section_stream_selection">STREAM SELECTION</string>

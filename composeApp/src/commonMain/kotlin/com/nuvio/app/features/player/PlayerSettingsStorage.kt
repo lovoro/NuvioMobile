@@ -11,6 +11,8 @@ internal expect object PlayerSettingsStorage {
     fun saveUseLegacyPlayerLayout(enabled: Boolean)
     fun loadEnglishLearningEnabled(): Boolean?
     fun saveEnglishLearningEnabled(enabled: Boolean)
+    fun loadLandscapeLearningModeEnabled(): Boolean?
+    fun saveLandscapeLearningModeEnabled(enabled: Boolean)
     fun loadBilingualSubtitleMergeEnabled(): Boolean?
     fun saveBilingualSubtitleMergeEnabled(enabled: Boolean)
     fun loadAutomaticSubtitleTranslationEnabled(): Boolean?
