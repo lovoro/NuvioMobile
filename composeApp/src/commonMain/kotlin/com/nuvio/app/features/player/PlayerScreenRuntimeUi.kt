@@ -636,6 +636,29 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Text("横屏学习模式", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "横屏时用学习模式的合并双语字幕替代播放器字幕",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = playerSettingsUiState.landscapeLearningModeEnabled,
+                            onCheckedChange = { PlayerSettingsRepository.setLandscapeLearningModeEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = switchColors.onAccent,
+                                checkedTrackColor = switchColors.accent,
+                                uncheckedThumbColor = switchColors.textMuted,
+                                uncheckedTrackColor = switchColors.borderDefault,
+                            ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("自动翻译", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "自动翻译外挂字幕；关闭后仅在手动触发时翻译",

@@ -116,16 +116,6 @@ internal fun PlaybackSubtitleSettings(
                         )
                     },
                 )
-                SettingsGroupDivider(isTablet = isTablet)
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.settings_playback_landscape_learning_mode),
-                    description = stringResource(Res.string.settings_playback_landscape_learning_mode_description),
-                    checked = settings.landscapeLearningModeEnabled,
-                    enabled = !settings.externalPlayerEnabled &&
-                        settings.androidPlaybackEngine != AndroidPlaybackEngine.Libmpv,
-                    isTablet = isTablet,
-                    onCheckedChange = PlayerSettingsRepository::setLandscapeLearningModeEnabled,
-                )
             }
         }
 
