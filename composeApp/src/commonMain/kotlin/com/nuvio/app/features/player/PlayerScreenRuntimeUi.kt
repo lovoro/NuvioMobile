@@ -1620,8 +1620,8 @@ private fun mapJoinedHighlightRangeToFullText(
  * mode: a rounded box around the currently spoken word, like the learning
  * panel's. StyledSubtitleText draws the whole line in one canvas pass and
  * exposes no per-word hook, so this mirrors its measuring and drawing and
- * adds the box from the layout's own range path — one rect per line
- * fragment, so a word that wraps still gets a correct box.
+ * adds the box from the union of the layout's per-character bounds — one
+ * rect per line fragment, so a word that wraps still gets a correct box.
  */
 @Composable
 private fun LandscapeLearningStyledText(
@@ -1698,24 +1698,34 @@ private fun LandscapeLearningStyledText(
                     ) {
                         fragmentEnd++
                     }
-                    // The fragment's extent comes from the layout engine's own
-                    // range path — the geometry that draws selection highlights
-                    // and the panel's span background. Endpoint character boxes
-                    // assume left-to-right order and cover only part of a glyph
-                    // cluster in cursive scripts: for Arabic the old width
-                    // (last char's right minus first char's left) collapsed to
-                    // a sliver inside the word.
-                    val segmentBounds = layout.getPathForRange(fragmentStart, fragmentEnd + 1).getBounds()
-                    if (segmentBounds.width > 0f && segmentBounds.height > 0f) {
+                    // The fragment's extent is the union of its characters'
+                    // boxes. Endpoint boxes alone assume left-to-right order
+                    // (the old width, last char's right minus first char's
+                    // left, inverts for RTL text) and cover only part of a
+                    // glyph cluster in cursive scripts: for Arabic the box
+                    // collapsed to a sliver inside the word.
+                    var left = Float.POSITIVE_INFINITY
+                    var top = Float.POSITIVE_INFINITY
+                    var right = Float.NEGATIVE_INFINITY
+                    var bottom = Float.NEGATIVE_INFINITY
+                    for (offset in fragmentStart..fragmentEnd) {
+                        val charBox = layout.getBoundingBox(offset)
+                        if (charBox.width <= 0f || charBox.height <= 0f) continue
+                        left = min(left, charBox.left)
+                        top = min(top, charBox.top)
+                        right = max(right, charBox.right)
+                        bottom = max(bottom, charBox.bottom)
+                    }
+                    if (left <= right && top <= bottom) {
                         drawRoundRect(
                             color = style.textColor,
                             topLeft = Offset(
-                                origin.x + segmentBounds.left - boxPadX,
-                                origin.y + segmentBounds.top - boxPadY,
+                                origin.x + left - boxPadX,
+                                origin.y + top - boxPadY,
                             ),
                             size = Size(
-                                segmentBounds.width + boxPadX * 2,
-                                segmentBounds.height + boxPadY * 2,
+                                right - left + boxPadX * 2,
+                                bottom - top + boxPadY * 2,
                             ),
                             cornerRadius = CornerRadius(boxRadius),
                             style = Stroke(width = boxStroke),
