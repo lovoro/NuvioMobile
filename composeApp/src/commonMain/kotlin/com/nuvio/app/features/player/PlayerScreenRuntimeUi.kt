@@ -1620,8 +1620,8 @@ private fun mapJoinedHighlightRangeToFullText(
  * mode: a rounded box around the currently spoken word, like the learning
  * panel's. StyledSubtitleText draws the whole line in one canvas pass and
  * exposes no per-word hook, so this mirrors its measuring and drawing and
- * adds the box from the layout's own per-character bounds — one rect per
- * line fragment, so a word that wraps still gets a correct box.
+ * adds the box from the layout's own range path — one rect per line
+ * fragment, so a word that wraps still gets a correct box.
  */
 @Composable
 private fun LandscapeLearningStyledText(
@@ -1698,22 +1698,29 @@ private fun LandscapeLearningStyledText(
                     ) {
                         fragmentEnd++
                     }
-                    val firstBox = layout.getBoundingBox(fragmentStart)
-                    val lastBox = layout.getBoundingBox(fragmentEnd)
-                    val top = minOf(firstBox.top, lastBox.top)
-                    drawRoundRect(
-                        color = style.textColor,
-                        topLeft = Offset(
-                            origin.x + firstBox.left - boxPadX,
-                            origin.y + top - boxPadY,
-                        ),
-                        size = Size(
-                            lastBox.right - firstBox.left + boxPadX * 2,
-                            maxOf(firstBox.bottom, lastBox.bottom) - top + boxPadY * 2,
-                        ),
-                        cornerRadius = CornerRadius(boxRadius),
-                        style = Stroke(width = boxStroke),
-                    )
+                    // The fragment's extent comes from the layout engine's own
+                    // range path — the geometry that draws selection highlights
+                    // and the panel's span background. Endpoint character boxes
+                    // assume left-to-right order and cover only part of a glyph
+                    // cluster in cursive scripts: for Arabic the old width
+                    // (last char's right minus first char's left) collapsed to
+                    // a sliver inside the word.
+                    val segmentBounds = layout.getPathForRange(fragmentStart, fragmentEnd + 1).getBounds()
+                    if (segmentBounds.width > 0f && segmentBounds.height > 0f) {
+                        drawRoundRect(
+                            color = style.textColor,
+                            topLeft = Offset(
+                                origin.x + segmentBounds.left - boxPadX,
+                                origin.y + segmentBounds.top - boxPadY,
+                            ),
+                            size = Size(
+                                segmentBounds.width + boxPadX * 2,
+                                segmentBounds.height + boxPadY * 2,
+                            ),
+                            cornerRadius = CornerRadius(boxRadius),
+                            style = Stroke(width = boxStroke),
+                        )
+                    }
                     fragmentStart = fragmentEnd + 1
                 }
             }
