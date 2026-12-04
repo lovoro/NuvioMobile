@@ -862,6 +862,13 @@ internal fun learningSubtitleHighlightableLines(lines: List<String>): List<Boole
     return scripts.map { it == sourceScript }
 }
 
+/** True when the line's dominant script is written right-to-left (Arabic, Hebrew). */
+internal fun learningSubtitleLineIsRtl(line: String): Boolean =
+    when (learningSubtitleScript(line)) {
+        LearningSubtitleScript.Arabic, LearningSubtitleScript.Hebrew -> true
+        else -> false
+    }
+
 private enum class LearningSubtitleScript {
     Latin, Cyrillic, Arabic, Hebrew, Korean, Devanagari, Thai, Other, Unknown,
 }

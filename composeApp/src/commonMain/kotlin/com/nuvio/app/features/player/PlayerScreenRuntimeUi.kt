@@ -43,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.geometry.CornerRadius
@@ -87,6 +89,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -2074,6 +2077,18 @@ private fun LearningSubtitlePanel(
                             val wordMatches = remember(subtitleLine) {
                                 Regex("\\S+").findAll(subtitleLine).toList()
                             }
+                            // Lines whose dominant script is right-to-left (Arabic,
+                            // Hebrew) flow right-to-left — the correct paragraph
+                            // direction for those scripts, matching the system
+                            // subtitle renderer: first word at the right, dialogue
+                            // dash at the right. Other lines keep the app's
+                            // left-to-right flow. Only the flow direction of the
+                            // word row changes; item order, highlight ranges and
+                            // styling are untouched.
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    if (learningSubtitleLineIsRtl(subtitleLine)) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                            ) {
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(1.dp),
@@ -2107,6 +2122,7 @@ private fun LearningSubtitlePanel(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }
