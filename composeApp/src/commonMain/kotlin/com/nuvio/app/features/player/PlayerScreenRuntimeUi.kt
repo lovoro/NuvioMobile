@@ -1528,19 +1528,27 @@ private fun LandscapeLearningSubtitleOverlay(
             val sourceText = normalizeLearningSubtitleText(cue.text)
             val translationText = cue.translationText?.let(::normalizeLearningSubtitleText)
             if (sourceText.isBlank() && translationText.isNullOrBlank()) return
-            // The word range is computed in the coordinates of the joined
-            // highlightable lines; it only lines up with the full text when
-            // every line is highlightable, so mixed-script cues skip the
-            // highlight instead of risking a misplaced one.
+            // The word range is computed over the joined highlightable lines
+            // (the panel's rule), whose offsets do not line up with the full
+            // text when a line is not highlightable — mixed-script cues, such
+            // as a bilingual sidecar cue carrying both languages in one cue.
+            // Map the range back through each line's start offset in the full
+            // text; if either end cannot be placed inside one highlightable
+            // line, the highlight is skipped rather than misplaced.
             val sourceLines = sourceText.split('\n')
-            val allLinesHighlightable = learningSubtitleHighlightableLines(sourceLines).all { it }
-            val activeWordRange = if (sourceText.isNotBlank() && allLinesHighlightable) {
+            val highlightableLines = learningSubtitleHighlightableLines(sourceLines)
+            val joinedHighlightableText = sourceLines
+                .filterIndexed { index, _ -> highlightableLines[index] }
+                .joinToString("\n")
+            val activeWordRange = if (sourceText.isNotBlank() && joinedHighlightableText.isNotBlank()) {
                 findLearningSubtitleWordRange(
-                    text = sourceText,
+                    text = joinedHighlightableText,
                     startTimeMs = cue.startTimeMs,
                     endTimeMs = learningSubtitleEffectiveEndMs(cue),
                     positionMs = positionMs,
-                )
+                )?.let { joinedRange ->
+                    mapJoinedHighlightRangeToFullText(sourceLines, highlightableLines, joinedRange)
+                }
             } else {
                 null
             }
@@ -1576,6 +1584,35 @@ private fun LandscapeLearningSubtitleOverlay(
             }
         }
     }
+}
+
+/**
+ * Maps a word range computed over the joined highlightable lines back to
+ * offsets in the full text. Each highlightable line keeps its own start
+ * offset in both texts; a word never spans lines, so both ends must fall
+ * inside the same highlightable line — otherwise the range is dropped.
+ */
+private fun mapJoinedHighlightRangeToFullText(
+    lines: List<String>,
+    highlightableLines: List<Boolean>,
+    joinedRange: IntRange,
+): IntRange? {
+    var joinedOffset = 0
+    var fullOffset = 0
+    lines.forEachIndexed { index, line ->
+        val lineLength = line.length
+        if (highlightableLines.getOrElse(index) { false }) {
+            val joinedLineEnd = joinedOffset + lineLength
+            if (joinedRange.first in joinedOffset until joinedLineEnd) {
+                if (joinedRange.last !in joinedOffset until joinedLineEnd) return null
+                val shift = fullOffset - joinedOffset
+                return (joinedRange.first + shift)..(joinedRange.last + shift)
+            }
+            joinedOffset = joinedLineEnd + 1
+        }
+        fullOffset += lineLength + 1
+    }
+    return null
 }
 
 /**
