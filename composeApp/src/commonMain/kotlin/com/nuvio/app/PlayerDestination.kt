@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import com.nuvio.app.core.ui.NuvioToastController
@@ -50,7 +52,15 @@ internal fun PlayerDestination(
     PlayerSettingsRepository.ensureLoaded()
     val playerSettings by remember { PlayerSettingsRepository.uiState }.collectAsStateWithLifecycle()
     val playerOrientationReady = LockPlayerToPortrait(playerSettings.englishLearningEnabled)
-    if (!playerOrientationReady) {
+    // The orientation gate exists so the player never renders a frame in the
+    // wrong orientation on entry. Latch it once passed: toggling learning
+    // mode mid-session flips the demanded orientation, and un-gating then
+    // would dispose the whole player screen and restart the stream.
+    var playerOrientationLatched by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOrientationReady) {
+        if (playerOrientationReady) playerOrientationLatched = true
+    }
+    if (!playerOrientationReady && !playerOrientationLatched) {
         Box(modifier = Modifier.fillMaxSize())
     } else {
         PlayerScreen(
