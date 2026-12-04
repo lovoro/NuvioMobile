@@ -2096,7 +2096,7 @@ private fun LearningSubtitlePanel(
                     painter = appIconPainter(AppIconResource.PlayerRepeatOne),
                     contentDescription = "Repeat current sentence",
                     tint = repeatTint,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(28.dp),
                 )
             }
             Row(
@@ -2174,11 +2174,11 @@ private fun LearningSubtitlePanel(
             ) {
                 if (PlayerLearningSubtitleState.isTranslating) {
                     Box(
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(24.dp),
                             strokeWidth = 1.8.dp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
