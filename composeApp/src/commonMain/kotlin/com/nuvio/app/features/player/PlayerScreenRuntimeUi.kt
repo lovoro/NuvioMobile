@@ -1616,7 +1616,10 @@ private fun LandscapeLearningStyledText(
         val radius = with(density) { style.appearance.backgroundRadius.dp.toPx() }
         val outline = with(density) { style.outlineWidth.dp.toPx() } / 2f
         val shadowSize = with(density) { style.appearance.shadowSize.dp.toPx() }
-        val boxStroke = with(density) { 1.5.dp.toPx() }
+        // The word box follows the subtitle style like everything else here:
+        // its colour is the font colour and its thickness the font outline
+        // width (floored so the box never vanishes with a zero outline).
+        val boxStroke = (outline * 2).coerceAtLeast(with(density) { 1.dp.toPx() })
         val boxPadX = with(density) { 3.dp.toPx() }
         val boxPadY = with(density) { 1.dp.toPx() }
         val boxRadius = with(density) { 7.dp.toPx() }
@@ -1662,7 +1665,7 @@ private fun LandscapeLearningStyledText(
                     val lastBox = layout.getBoundingBox(fragmentEnd)
                     val top = minOf(firstBox.top, lastBox.top)
                     drawRoundRect(
-                        color = Color(0xFF3978C5),
+                        color = style.textColor,
                         topLeft = Offset(
                             origin.x + firstBox.left - boxPadX,
                             origin.y + top - boxPadY,
