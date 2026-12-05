@@ -569,9 +569,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                             )
                         }
                     }
+                    val selectedAddon = selectedAddonSubtitle
                     val addonCandidates = visibleAddonSubtitles.mapNotNull { addon ->
-                        if (useCustomSubtitles && selectedAddonSubtitle != null &&
-                            addon.selectionKey == selectedAddonSubtitle.selectionKey
+                        if (useCustomSubtitles && selectedAddon != null &&
+                            addon.selectionKey == selectedAddon.selectionKey
                         ) {
                             null
                         } else {
