@@ -343,7 +343,7 @@ fun SubtitleModal(
 }
 
 @Composable
-private fun SubtitleRail(
+internal fun SubtitleRail(
     title: String,
     width: Dp,
     content: @Composable ColumnScope.() -> Unit,
@@ -368,7 +368,7 @@ private fun SubtitleRail(
 }
 
 @Composable
-private fun SubtitleLanguageRow(
+internal fun SubtitleLanguageRow(
     item: SubtitleLanguageItem,
     selected: Boolean,
     onClick: () -> Unit,
@@ -417,7 +417,7 @@ private fun SubtitleLanguageRow(
 }
 
 @Composable
-private fun SubtitleOptionRow(
+internal fun SubtitleOptionRow(
     option: SubtitleSelectionOption,
     selected: Boolean,
     onClick: () -> Unit,
@@ -579,7 +579,7 @@ private fun SubtitleFormatChip(
 }
 
 @Composable
-private fun SubtitleRailEmptyState(
+internal fun SubtitleRailEmptyState(
     text: String,
     onClick: (() -> Unit)? = null,
 ) {

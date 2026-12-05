@@ -195,14 +195,6 @@ sealed interface ManualMergeTargetRequest {
     ) : ManualMergeTargetRequest
 }
 
-/** One row of the learning panel's manual-merge picker. */
-data class ManualMergeCandidate(
-    val request: ManualMergeTargetRequest,
-    val displayLabel: String,
-    val isActive: Boolean,
-    val isEmbedded: Boolean,
-)
-
 object PlayerLearningSubtitleState {
     var showTranslationDiagnostics by mutableStateOf(false)
     var translationDiagnosticEvents by mutableStateOf<List<TranslationDiagnosticEvent>>(emptyList())
@@ -335,6 +327,19 @@ object PlayerLearningSubtitleState {
     // path (live capture, extraction, cache) is re-paired uniformly.
     var manualMergeTargetLabel by mutableStateOf<String?>(null)
         private set
+
+    /** Whether the manual-merge subtitle picker overlay is open. */
+    var manualMergePickerVisible by mutableStateOf(false)
+
+    /**
+     * The picker option id (SubtitleSelectionOption.id) of the active manual
+     * merge target, so the picker can highlight it exactly like the official
+     * subtitle modal highlights the playing subtitle. Set when the engine
+     * confirms a pick, from the id the picker stashed at tap time.
+     */
+    var manualMergeTargetOptionId by mutableStateOf<String?>(null)
+        private set
+    private var pendingManualMergeOptionId: String? = null
     private var manualMergeTargetCues: List<LearningSubtitleCue> = emptyList()
     private var manualMergeAction: ((ManualMergeTargetRequest?) -> Unit)? = null
     val hasManualMergeAction: Boolean get() = manualMergeAction != null
@@ -343,12 +348,13 @@ object PlayerLearningSubtitleState {
         manualMergeAction = action
     }
 
-    /** Panel entry point: a null request clears the current manual merge. */
-    fun requestManualMergeTarget(request: ManualMergeTargetRequest?) {
+    /** Picker entry point: a null request clears the current manual merge. */
+    fun requestManualMergeTarget(request: ManualMergeTargetRequest?, optionId: String? = null) {
         if (request != null && manualMergeAction == null) {
             showTranslationMessage("当前播放器暂不支持手动合并字幕")
             return
         }
+        if (request != null) pendingManualMergeOptionId = optionId
         manualMergeAction?.invoke(request)
         if (request == null) clearManualMergeTarget()
     }
@@ -357,6 +363,7 @@ object PlayerLearningSubtitleState {
     fun setManualMergeTarget(targetCues: List<LearningSubtitleCue>, label: String) {
         manualMergeTargetCues = targetCues.sortedBy { it.startTimeMs }
         manualMergeTargetLabel = label
+        manualMergeTargetOptionId = pendingManualMergeOptionId
         cues = applyManualMergePairing(cues)
         prefetchedCues = applyManualMergePairing(prefetchedCues)
         if (completedLiveCues.isNotEmpty()) {
@@ -374,11 +381,14 @@ object PlayerLearningSubtitleState {
      */
     fun setManualMergeTargetLabelOnly(label: String) {
         manualMergeTargetLabel = label
+        manualMergeTargetOptionId = pendingManualMergeOptionId
     }
 
     fun clearManualMergeTarget() {
         manualMergeTargetCues = emptyList()
         manualMergeTargetLabel = null
+        manualMergeTargetOptionId = null
+        pendingManualMergeOptionId = null
         clearTranslations()
     }
 
@@ -386,6 +396,8 @@ object PlayerLearningSubtitleState {
     private fun resetManualMergeTarget() {
         manualMergeTargetCues = emptyList()
         manualMergeTargetLabel = null
+        manualMergeTargetOptionId = null
+        pendingManualMergeOptionId = null
     }
 
     /** Shows a short message under the learning panel controls. */
