@@ -49,6 +49,8 @@ private data class AddonPushItem(
 )
 
 private const val ADDON_PUSH_DEBOUNCE_MS = 500L
+private const val MAX_MANIFEST_LOAD_ATTEMPTS = 3
+private val MANIFEST_LOAD_RETRY_DELAYS_MS = longArrayOf(3_000L, 8_000L)
 
 internal fun shouldPushAddonsToServer(authState: AuthState): Boolean =
     authState is AuthState.Authenticated && !authState.isAnonymous
@@ -327,16 +329,10 @@ object AddonRepository {
         var refreshJob: Job? = null
         refreshJob = scope.launch {
             try {
-                val result = runCatching {
-                    val payload = fetchAddonResponseText(
-                        url = manifestUrl,
-                        forceRefresh = forceRefresh,
-                    )
-                    AddonManifestParser.parse(
-                        manifestUrl = manifestUrl,
-                        payload = payload,
-                    )
-                }
+                val result = loadManifestWithRetry(
+                    manifestUrl = manifestUrl,
+                    forceRefresh = forceRefresh,
+                )
 
                 _uiState.update { current ->
                     current.copy(
@@ -370,6 +366,46 @@ object AddonRepository {
             }
         }
         activeRefreshJobs[manifestUrl] = refreshJob
+    }
+
+    /**
+     * Loads one addon's manifest, retrying a failed fetch/parse instead of
+     * giving up after a single attempt: a cold start (network not yet warm,
+     * addon host slow to wake) otherwise leaves the addon in its error state
+     * until the user refreshes it by hand, and every title then reports
+     * itself unplayable for lack of a compatible addon. The addon stays in
+     * its refreshing state across the retries; only the final failure is
+     * published as an error.
+     */
+    private suspend fun loadManifestWithRetry(
+        manifestUrl: String,
+        forceRefresh: Boolean,
+    ): Result<AddonManifest> {
+        var lastFailure: Throwable? = null
+        for (attempt in 0 until MAX_MANIFEST_LOAD_ATTEMPTS) {
+            if (attempt > 0) {
+                delay(MANIFEST_LOAD_RETRY_DELAYS_MS[attempt - 1])
+            }
+            try {
+                val payload = fetchAddonResponseText(
+                    url = manifestUrl,
+                    forceRefresh = forceRefresh,
+                )
+                return Result.success(
+                    AddonManifestParser.parse(
+                        manifestUrl = manifestUrl,
+                        payload = payload,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                lastFailure = error
+            }
+        }
+        return Result.failure(
+            lastFailure ?: IllegalStateException("Manifest load never attempted"),
+        )
     }
 
     private fun pushToServer() {
