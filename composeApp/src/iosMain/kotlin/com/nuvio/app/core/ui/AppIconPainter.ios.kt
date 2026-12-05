@@ -11,6 +11,7 @@ import nuvio.composeapp.generated.resources.ic_player_play
 import nuvio.composeapp.generated.resources.ic_player_source
 import nuvio.composeapp.generated.resources.ic_player_subtitles
 import nuvio.composeapp.generated.resources.ic_player_repeat_one
+import nuvio.composeapp.generated.resources.ic_player_merge_subtitles
 import nuvio.composeapp.generated.resources.ic_language_learning
 import nuvio.composeapp.generated.resources.ic_language_learning_google
 import nuvio.composeapp.generated.resources.ic_language_learning_ai
@@ -34,6 +35,7 @@ actual fun appIconPainter(icon: AppIconResource): Painter =
             AppIconResource.PlayerSource -> Res.drawable.ic_player_source
             AppIconResource.PlayerEpisodes -> Res.drawable.ic_player_episodes
             AppIconResource.PlayerRepeatOne -> Res.drawable.ic_player_repeat_one
+            AppIconResource.PlayerMergeSubtitles -> Res.drawable.ic_player_merge_subtitles
             AppIconResource.LibraryAddPlus -> Res.drawable.library_add_plus
         }
     )

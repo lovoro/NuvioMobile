@@ -758,6 +758,10 @@ private fun ExoPlayerSurface(
     var learningSubtitleSelectionUrl by remember { mutableStateOf<String?>(null) }
     var learningSubtitlePrefetchTrackKey by remember(playerSourceKey) { mutableStateOf<String?>(null) }
     var learningSubtitleSelectionGeneration by remember(playerSourceKey) { mutableStateOf(0L) }
+    // True while the live-capture target registration belongs to a manual
+    // merge pick rather than the automatic bilingual configuration, so
+    // clearing the merge knows it must unregister the capture target too.
+    var manualMergeCaptureTargetRegistered by remember(playerSourceKey) { mutableStateOf(false) }
     fun findSubtitleLanguageForLearning(url: String): Pair<String, String> {
         // Addon subtitles are grouped by language in the subtitle picker. Read the
         // language from that original top-level item instead of trying to infer it
@@ -802,6 +806,140 @@ private fun ExoPlayerSurface(
         }
     }
 
+    // Manual merge (learning panel): the user picks any other subtitle and its
+    // cues become the panel's second line. Embedded picks on Matroska sources
+    // are extracted with the same prefetcher the automatic merge uses and
+    // handed to the learning state, which re-pairs every published list
+    // against them; embedded picks the extractor cannot address fall back to
+    // registering the track with live capture, exactly like the automatic
+    // target registration. External picks are downloaded and parsed like an
+    // external learning source.
+    fun handleManualMergeRequest(request: ManualMergeTargetRequest?) {
+        if (request == null) {
+            if (manualMergeCaptureTargetRegistered) {
+                manualMergeCaptureTargetRegistered = false
+                PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
+            }
+            return
+        }
+        val generationAtPick = learningSubtitleSelectionGeneration
+        val trackKeyAtPick = learningSubtitlePrefetchTrackKey
+        val selectionUrlAtPick = learningSubtitleSelectionUrl
+        fun selectionUnchanged(): Boolean =
+            learningSubtitleSelectionGeneration == generationAtPick &&
+                learningSubtitlePrefetchTrackKey == trackKeyAtPick &&
+                learningSubtitleSelectionUrl == selectionUrlAtPick
+        fun registerCaptureTarget(embedded: ManualMergeTargetRequest.Embedded) {
+            val targetFormat = exoPlayer.currentTracks.groups.asSequence()
+                .filter { it.type == C.TRACK_TYPE_TEXT }
+                .flatMap { group ->
+                    (0 until group.length).asSequence().map(group::getTrackFormat)
+                }
+                .firstOrNull { it.id == embedded.trackId }
+            if (targetFormat == null) {
+                PlayerLearningSubtitleState.showPanelMessage("无法合并所选字幕")
+                return
+            }
+            manualMergeCaptureTargetRegistered = true
+            // Drop the previous pairing's lines first: capture pairing only
+            // fills blank translations, so stale lines would otherwise linger
+            // on cues the manual target does not cover.
+            PlayerLearningSubtitleState.clearTranslations()
+            PlayerEmbeddedSubtitleCapture.setTargetTrack(targetFormat, embedded.language.orEmpty())
+            PlayerLearningSubtitleState.setManualMergeTargetLabelOnly(embedded.label)
+        }
+        when (request) {
+            is ManualMergeTargetRequest.Embedded -> {
+                val targetTrackNumber = request.trackId.toIntOrNull()
+                if (targetTrackNumber != null && targetTrackNumber > 0) {
+                    coroutineScope.launch {
+                        val extracted = runCatching {
+                            MatroskaEmbeddedSubtitlePrefetcher.load(
+                                url = sourceUrl,
+                                headers = sanitizedSourceHeaders,
+                                selectedTrackNumber = targetTrackNumber,
+                                targetTrackNumber = null,
+                                targetLanguage = null,
+                                currentPositionMs = { exoPlayer.currentPosition },
+                                onPartialCues = { partialCues, _ ->
+                                    if (partialCues.isNotEmpty() && selectionUnchanged()) {
+                                        PlayerLearningSubtitleState.setManualMergeTarget(
+                                            partialCues,
+                                            request.label,
+                                        )
+                                    }
+                                },
+                                pgsImageDirectory = File(context.filesDir, "learning-pgs-images"),
+                            )
+                        }.getOrNull()
+                        if (!selectionUnchanged()) return@launch
+                        if (extracted != null && extracted.cues.isNotEmpty()) {
+                            PlayerLearningSubtitleState.setManualMergeTarget(
+                                extracted.cues,
+                                request.label,
+                            )
+                        } else {
+                            registerCaptureTarget(request)
+                        }
+                    }
+                } else {
+                    registerCaptureTarget(request)
+                }
+            }
+            is ManualMergeTargetRequest.External -> {
+                coroutineScope.launch {
+                    runCatching {
+                        val headers = externalSubtitles
+                            .firstOrNull { it.url == request.url }?.headers.orEmpty()
+                        val rawText = withContext(Dispatchers.IO) {
+                            httpGetTextWithHeaders(url = request.url, headers = headers)
+                        }
+                        var parsed = withContext(Dispatchers.Default) {
+                            PlayerSubtitleCueParser.parse(rawText, request.url).map { cue ->
+                                LearningSubtitleCue(
+                                    startTimeMs = cue.startTimeMs,
+                                    endTimeMs = cue.endTimeMs,
+                                    text = cue.text,
+                                )
+                            }
+                        }
+                        check(parsed.isNotEmpty()) { "No cues parsed from manual merge target" }
+                        // The same whole-track Traditional decision the
+                        // embedded target intake applies, so a Traditional
+                        // Chinese file is displayed converted to Simplified.
+                        val decision = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
+                            samples = parsed.map { it.text },
+                            trackLanguage = request.language,
+                            trackLabel = request.label,
+                        )
+                        parsed = when (decision) {
+                            true -> parsed.map { cue ->
+                                cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
+                            }
+                            false -> parsed
+                            null -> parsed.map { cue ->
+                                cue.copy(
+                                    text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
+                                        text = cue.text,
+                                        trackLanguage = request.language,
+                                        trackLabel = request.label,
+                                    ),
+                                )
+                            }
+                        }
+                        if (selectionUnchanged()) {
+                            PlayerLearningSubtitleState.setManualMergeTarget(parsed, request.label)
+                        }
+                    }.onFailure {
+                        if (selectionUnchanged()) {
+                            PlayerLearningSubtitleState.showPanelMessage("合并字幕加载失败，请重试")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Both automatic language-based selection and manual selection use this single entry point.
     // Media3 may report the same selected track repeatedly; do not restart its scan.
     fun startEmbeddedSubtitlePrefetch(format: Format?) {
@@ -838,6 +976,11 @@ private fun ExoPlayerSurface(
                     })
                     if (learningSubtitleSelectionGeneration == selectionGeneration && learningSubtitlePrefetchTrackKey == trackKey && learningSubtitleSelectionUrl == null && selectedExternalSubtitleMimeType == null) translated else emptyList()
                 }
+            }
+        }
+        if (!sameTrack || !PlayerLearningSubtitleState.hasManualMergeAction) {
+            PlayerLearningSubtitleState.setManualMergeAction { request ->
+                handleManualMergeRequest(request)
             }
         }
         if (sameTrack && learningSubtitlePrefetchStartedForTrack) {
@@ -2025,6 +2168,9 @@ private fun ExoPlayerSurface(
                             )
                             if (learningSubtitleSelectionUrl == url) translated else emptyList()
                         }
+                    }
+                    PlayerLearningSubtitleState.setManualMergeAction { request ->
+                        handleManualMergeRequest(request)
                     }
                     learningSubtitleLoadJob = coroutineScope.launch {
                         runCatching {

@@ -158,3 +158,66 @@ internal fun redistributeSpanningTargetCues(
     return result
 }
 
+/**
+ * Pairs a complete source cue list with a manually chosen target cue list
+ * (the learning panel's manual merge). Unlike the live-capture pairing, this
+ * REPLACES each source cue's translation: the manually chosen track is the
+ * authority for the second line, so a source cue with no match in the target
+ * ends up with no translation instead of keeping a stale one.
+ *
+ * Pairing runs in 30-second windows over the source timeline so the
+ * one-to-one matcher stays near-linear on episode-length lists; a target cue
+ * claimed inside one window is excluded from later windows, keeping the
+ * one-to-one guarantee across the whole list. Cues that already carry a
+ * paired translation image keep it untouched (image targets are not merged
+ * through this text path).
+ */
+internal fun pairLearningSubtitlesWithTarget(
+    sourceCues: List<LearningSubtitleCue>,
+    targetCues: List<LearningSubtitleCue>,
+): List<LearningSubtitleCue> {
+    if (sourceCues.isEmpty() || targetCues.isEmpty()) return sourceCues
+    val orderedSources = sourceCues.sortedBy { it.startTimeMs }
+    val orderedTargets = targetCues.sortedBy { it.startTimeMs }
+    fun cueKey(cue: LearningSubtitleCue): String =
+        "${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"
+    val claimedTargetKeys = mutableSetOf<String>()
+    val translationBySourceKey = mutableMapOf<String, String>()
+    val windowMs = 30_000L
+    val marginMs = 2_000L
+    var windowStart = orderedSources.first().startTimeMs
+    val lastStartMs = orderedSources.last().startTimeMs
+    while (windowStart <= lastStartMs) {
+        val windowEnd = windowStart + windowMs
+        val windowSources = orderedSources.filter { source ->
+            source.startTimeMs >= windowStart && source.startTimeMs < windowEnd
+        }
+        if (windowSources.isNotEmpty()) {
+            val poolTargets = orderedTargets.filter { target ->
+                target.endTimeMs >= windowStart - marginMs &&
+                    target.startTimeMs <= windowEnd + marginMs &&
+                    cueKey(target) !in claimedTargetKeys
+            }
+            if (poolTargets.isNotEmpty()) {
+                val pairs = pairSubtitleCuesOneToOne(windowSources, poolTargets)
+                pairs.forEach { pair -> claimedTargetKeys += cueKey(pair.targetCue) }
+                val redistributed = redistributeSpanningTargetCues(pairs, windowSources)
+                redistributed.forEach { (source, text) ->
+                    translationBySourceKey[cueKey(source)] = text
+                }
+            }
+        }
+        windowStart += windowMs
+    }
+    return sourceCues.map { source ->
+        if (source.translationImagePath != null) {
+            source
+        } else {
+            source.copy(
+                translationText = translationBySourceKey[cueKey(source)]
+                    ?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+}
+

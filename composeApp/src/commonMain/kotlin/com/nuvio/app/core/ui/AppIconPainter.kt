@@ -16,6 +16,7 @@ enum class AppIconResource {
     PlayerSource,
     PlayerEpisodes,
     PlayerRepeatOne,
+    PlayerMergeSubtitles,
     LibraryAddPlus,
 }
 

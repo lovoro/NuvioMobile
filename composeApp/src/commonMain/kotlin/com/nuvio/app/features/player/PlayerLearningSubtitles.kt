@@ -175,6 +175,34 @@ data class TranslationRawResponse(
     val body: String,
 )
 
+/**
+ * A subtitle the user picked by hand in the learning panel to merge with the
+ * currently selected learning subtitle. Embedded picks carry the player track
+ * id (for Matroska sources its numeric track number lets the engine extract
+ * the track's cues); external picks carry the subtitle file URL.
+ */
+sealed interface ManualMergeTargetRequest {
+    data class Embedded(
+        val trackId: String,
+        val language: String?,
+        val label: String,
+    ) : ManualMergeTargetRequest
+
+    data class External(
+        val url: String,
+        val language: String?,
+        val label: String,
+    ) : ManualMergeTargetRequest
+}
+
+/** One row of the learning panel's manual-merge picker. */
+data class ManualMergeCandidate(
+    val request: ManualMergeTargetRequest,
+    val displayLabel: String,
+    val isActive: Boolean,
+    val isEmbedded: Boolean,
+)
+
 object PlayerLearningSubtitleState {
     var showTranslationDiagnostics by mutableStateOf(false)
     var translationDiagnosticEvents by mutableStateOf<List<TranslationDiagnosticEvent>>(emptyList())
@@ -298,6 +326,78 @@ object PlayerLearningSubtitleState {
     private var realtimeTranslationGeneration = 0L
     private var translationGeneration = 0L
     val hasManualTranslationAction: Boolean get() = manualTranslationAction != null
+
+    // Manual merge: the user picks any other subtitle (embedded track or
+    // addon file) and its cues are paired into the panel as the second line,
+    // replacing whatever the automatic bilingual pairing produced. The engine
+    // installs the request action per selection, mirroring the manual
+    // translation action; the parsed target cues live here so every publish
+    // path (live capture, extraction, cache) is re-paired uniformly.
+    var manualMergeTargetLabel by mutableStateOf<String?>(null)
+        private set
+    private var manualMergeTargetCues: List<LearningSubtitleCue> = emptyList()
+    private var manualMergeAction: ((ManualMergeTargetRequest?) -> Unit)? = null
+    val hasManualMergeAction: Boolean get() = manualMergeAction != null
+
+    fun setManualMergeAction(action: ((ManualMergeTargetRequest?) -> Unit)?) {
+        manualMergeAction = action
+    }
+
+    /** Panel entry point: a null request clears the current manual merge. */
+    fun requestManualMergeTarget(request: ManualMergeTargetRequest?) {
+        if (request != null && manualMergeAction == null) {
+            showTranslationMessage("当前播放器暂不支持手动合并字幕")
+            return
+        }
+        manualMergeAction?.invoke(request)
+        if (request == null) clearManualMergeTarget()
+    }
+
+    /** Engine callback: the picked target's cues are ready (or grew). */
+    fun setManualMergeTarget(targetCues: List<LearningSubtitleCue>, label: String) {
+        manualMergeTargetCues = targetCues.sortedBy { it.startTimeMs }
+        manualMergeTargetLabel = label
+        cues = applyManualMergePairing(cues)
+        prefetchedCues = applyManualMergePairing(prefetchedCues)
+        if (completedLiveCues.isNotEmpty()) {
+            val pairedLive = applyManualMergePairing(completedLiveCues.toList())
+            completedLiveCues.clear()
+            completedLiveCues.addAll(pairedLive)
+        }
+        refreshTranslationProgress()
+    }
+
+    /**
+     * Engine callback for targets paired by the live-capture pipeline itself
+     * (embedded tracks the extractor cannot address): no cue list is held
+     * here, only the label, so the panel can mark the merge as active.
+     */
+    fun setManualMergeTargetLabelOnly(label: String) {
+        manualMergeTargetLabel = label
+    }
+
+    fun clearManualMergeTarget() {
+        manualMergeTargetCues = emptyList()
+        manualMergeTargetLabel = null
+        clearTranslations()
+    }
+
+    /** Selection lifecycle: a new subtitle selection drops the manual target. */
+    private fun resetManualMergeTarget() {
+        manualMergeTargetCues = emptyList()
+        manualMergeTargetLabel = null
+    }
+
+    /** Shows a short message under the learning panel controls. */
+    fun showPanelMessage(message: String) = showTranslationMessage(message)
+
+    private fun applyManualMergePairing(
+        list: List<LearningSubtitleCue>,
+    ): List<LearningSubtitleCue> {
+        val targets = manualMergeTargetCues
+        if (targets.isEmpty() || list.isEmpty()) return list
+        return pairLearningSubtitlesWithTarget(list, targets)
+    }
     private val completedLiveCues = mutableListOf<LearningSubtitleCue>()
     private val activeLiveCues = linkedMapOf<String, Long>()
     private var prefetchedCues: List<LearningSubtitleCue> = emptyList()
@@ -407,7 +507,7 @@ object PlayerLearningSubtitleState {
     }
 
     private fun publishCombined(live: List<LearningSubtitleCue>) {
-        cues = mergeCueLists(live, prefetchedCues)
+        cues = applyManualMergePairing(mergeCueLists(live, prefetchedCues))
         refreshTranslationProgress()
     }
 
@@ -606,6 +706,8 @@ object PlayerLearningSubtitleState {
         invalidatePartialCueIndex()
         resetRealtimeTranslationQueue()
         setManualTranslationAction(null)
+        setManualMergeAction(null)
+        resetManualMergeTarget()
         isLiveCapture = true
         loadingSubtitleName = subtitleName?.takeIf { it.isNotBlank() }
         cues = emptyList()
@@ -676,6 +778,7 @@ object PlayerLearningSubtitleState {
     fun beginLoading(subtitleName: String? = null) {
         invalidatePartialCueIndex()
         resetRealtimeTranslationQueue(clearAction = true)
+        resetManualMergeTarget()
         isLiveCapture = false
         // Loading a new cue batch does not own the translation action lifecycle.
         // The player registers/replaces the action when a subtitle is selected; clearing it
@@ -747,7 +850,7 @@ object PlayerLearningSubtitleState {
         prefetchedCues = emptyList()
         completedLiveCues.clear()
         activeLiveCues.clear()
-        cues = mergeCueLists(newCues, translatedPartialCues)
+        cues = applyManualMergePairing(mergeCueLists(newCues, translatedPartialCues))
         refreshTranslationProgress()
         mutableStatus = if (cues.isEmpty()) LearningSubtitleStatus.UNSUPPORTED else LearningSubtitleStatus.READY
         loadingSubtitleName = null
@@ -757,6 +860,8 @@ object PlayerLearningSubtitleState {
         invalidatePartialCueIndex()
         resetRealtimeTranslationQueue(clearAction = true)
         setManualTranslationAction(null)
+        setManualMergeAction(null)
+        resetManualMergeTarget()
         isLiveCapture = false
         manualTranslationEnabled = true
         manualTranslationDisabledMessage = null

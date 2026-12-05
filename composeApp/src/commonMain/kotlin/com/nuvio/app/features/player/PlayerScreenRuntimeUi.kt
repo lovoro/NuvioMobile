@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
@@ -541,6 +543,52 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                             }
                         },
                     )
+                },
+                mergeCandidates = run {
+                    val activeMergeLabel = PlayerLearningSubtitleState.manualMergeTargetLabel
+                    val effectiveSubtitleTracks = serverSubtitleTracks.ifEmpty { subtitleTracks }
+                    val embeddedCandidates = effectiveSubtitleTracks.mapNotNull { track ->
+                        if (!useCustomSubtitles && track.index == selectedSubtitleIndex) {
+                            null
+                        } else if (
+                            track.formatBadge == SubtitleFormatBadge.PGS ||
+                            track.formatBadge == SubtitleFormatBadge.VOBSUB ||
+                            track.formatBadge == SubtitleFormatBadge.DVB
+                        ) {
+                            null
+                        } else {
+                            ManualMergeCandidate(
+                                request = ManualMergeTargetRequest.Embedded(
+                                    trackId = track.id,
+                                    language = track.language,
+                                    label = track.label,
+                                ),
+                                displayLabel = track.label,
+                                isActive = activeMergeLabel != null && activeMergeLabel == track.label,
+                                isEmbedded = true,
+                            )
+                        }
+                    }
+                    val addonCandidates = visibleAddonSubtitles.mapNotNull { addon ->
+                        if (useCustomSubtitles && selectedAddonSubtitle != null &&
+                            addon.selectionKey == selectedAddonSubtitle.selectionKey
+                        ) {
+                            null
+                        } else {
+                            val addonLabel = addon.label?.takeIf { it.isNotBlank() } ?: addon.display
+                            ManualMergeCandidate(
+                                request = ManualMergeTargetRequest.External(
+                                    url = addon.url,
+                                    language = addon.language,
+                                    label = addonLabel,
+                                ),
+                                displayLabel = addonLabel,
+                                isActive = activeMergeLabel != null && activeMergeLabel == addonLabel,
+                                isEmbedded = false,
+                            )
+                        }
+                    }
+                    embeddedCandidates + addonCandidates
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1759,6 +1807,7 @@ private fun LearningSubtitlePanel(
     onNext: (LearningSubtitleCue) -> Unit,
     timelineContent: @Composable () -> Unit,
     toolbarContent: @Composable () -> Unit,
+    mergeCandidates: List<ManualMergeCandidate>,
     modifier: Modifier = Modifier,
 ) {
     val prefixMaxEndMs = remember(cues) {
@@ -1788,6 +1837,7 @@ private fun LearningSubtitlePanel(
     var scrollAnchorCueKey by remember { mutableStateOf<String?>(null) }
     var scrollAnchorStartMs by remember { mutableStateOf<Long?>(null) }
     val controlScope = rememberCoroutineScope()
+    var showMergePicker by remember { mutableStateOf(false) }
     var repeatCurrentCue by remember { mutableStateOf(false) }
     var repeatDelayMs by remember { mutableStateOf(1_000L) }
     var repeatJob by remember { mutableStateOf<Job?>(null) }
@@ -2235,6 +2285,26 @@ private fun LearningSubtitlePanel(
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next sentence", tint = Color(0xFF343A43), modifier = Modifier.size(34.dp))
                 }
             }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val manualMergeActive = PlayerLearningSubtitleState.manualMergeTargetLabel != null
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (manualMergeActive) Color(0xFFE2ECF8) else Color.Transparent)
+                        .clickable(enabled = cues.isNotEmpty()) { showMergePicker = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = appIconPainter(AppIconResource.PlayerMergeSubtitles),
+                        contentDescription = "Merge subtitles",
+                        tint = if (manualMergeActive) Color(0xFF3978C5) else Color(0xFF343A43),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -2283,6 +2353,7 @@ private fun LearningSubtitlePanel(
                     )
                 }
             }
+            }
         }
 
         PlayerLearningSubtitleState.translationMessage?.let { message ->
@@ -2293,8 +2364,126 @@ private fun LearningSubtitlePanel(
             }
             Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
         }
+        if (showMergePicker) {
+            val embeddedMergeCandidates = mergeCandidates.filter { it.isEmbedded }
+            val addonMergeCandidates = mergeCandidates.filter { !it.isEmbedded }
+            Dialog(onDismissRequest = { showMergePicker = false }) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("选择合并字幕", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            NuvioIconActionButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "关闭",
+                                modifier = Modifier.size(40.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = { showMergePicker = false },
+                            )
+                        }
+                        if (PlayerLearningSubtitleState.manualMergeTargetLabel != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        PlayerLearningSubtitleState.requestManualMergeTarget(null)
+                                        showMergePicker = false
+                                    }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "取消合并",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        if (mergeCandidates.isEmpty()) {
+                            Text(
+                                "没有其他可合并的字幕",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                        }
+                        LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                            if (embeddedMergeCandidates.isNotEmpty() && addonMergeCandidates.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        "内置字幕",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                                    )
+                                }
+                            }
+                            itemsIndexed(embeddedMergeCandidates) { _, candidate ->
+                                ManualMergeCandidateRow(candidate = candidate) {
+                                    showMergePicker = false
+                                }
+                            }
+                            if (embeddedMergeCandidates.isNotEmpty() && addonMergeCandidates.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        "插件字幕",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                                    )
+                                }
+                            }
+                            itemsIndexed(addonMergeCandidates) { _, candidate ->
+                                ManualMergeCandidateRow(candidate = candidate) {
+                                    showMergePicker = false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(2.dp))
         toolbarContent()
+    }
+}
+
+@Composable
+private fun ManualMergeCandidateRow(
+    candidate: ManualMergeCandidate,
+    onSelected: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                PlayerLearningSubtitleState.requestManualMergeTarget(candidate.request)
+                onSelected()
+            }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            candidate.displayLabel,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (candidate.isActive) {
+            Icon(
+                Icons.Rounded.Check,
+                contentDescription = null,
+                tint = Color(0xFF3978C5),
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
