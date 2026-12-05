@@ -710,13 +710,15 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         }
         val uniqueSourceCues = deduplicateOverlappingCues(allSourceCues)
         val uniqueTargetCues = deduplicateOverlappingCues(allTargetCues)
-        val finalPairs = pairSubtitleCuesOneToOne(uniqueSourceCues, uniqueTargetCues)
-            .associate { it.sourceCue to it.targetCue }
-        val pairedResult = uniqueSourceCues.map { source ->
-            finalPairs[source]?.let { target ->
-                source.copy(translationText = target.text.trim())
-            } ?: source
-        }
+        // Same recipe as the manual merge: retime the target track onto
+        // the source track's timeline with the official AutoSync retimer,
+        // then pair in order. The previous whole-list overlap-greedy pass
+        // could hand a target cue to a neighbouring source on
+        // independently timed tracks and leave a run of sources unpaired
+        // (their live-capture pairings are discarded at this point, so
+        // the misses were visible as missing second lines).
+        val alignedTargetCues = alignManualMergeTargetToSource(uniqueSourceCues, uniqueTargetCues)
+        val pairedResult = pairLearningSubtitlesWithTarget(uniqueSourceCues, alignedTargetCues)
         return LoadResult(
             cues = pairedResult.sortedBy { it.startTimeMs },
             isComplete = complete,
