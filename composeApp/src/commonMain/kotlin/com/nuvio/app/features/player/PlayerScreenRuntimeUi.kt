@@ -2177,15 +2177,18 @@ private fun LearningSubtitlePanel(
 
         timelineContent()
 
-        Row(
+        // The transport cluster (previous / play / next) is aligned to the
+        // panel's true centre, independent of how wide the side clusters are:
+        // with a SpaceBetween row, adding the merge button to the right
+        // cluster pushed the transport cluster off-centre.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(if (repeatCurrentCue) Color(0xFFE2ECF8) else Color.Transparent)
@@ -2208,6 +2211,7 @@ private fun LearningSubtitlePanel(
                 )
             }
             Row(
+                modifier = Modifier.align(Alignment.Center),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -2271,6 +2275,7 @@ private fun LearningSubtitlePanel(
                 }
             }
             Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
