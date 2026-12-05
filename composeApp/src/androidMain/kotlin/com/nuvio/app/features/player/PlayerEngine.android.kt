@@ -1562,6 +1562,16 @@ private fun ExoPlayerSurface(
                             ) translated else emptyList()
                         }
                     }
+                    // The sidecar selection path installs the manual
+                    // translation action above but never installed the
+                    // manual merge action, so with an add-on subtitle as
+                    // the source the merge picker could only answer that
+                    // the player does not support merging. Install it the
+                    // same way the other two selection paths do.
+                    PlayerLearningSubtitleState.setManualMergeAction { request ->
+                        handleManualMergeRequest(request)
+                    }
+                    resolveManualMergeDefaultLanguage()
                 }
             },
             onLearningSubtitleCleared = {
