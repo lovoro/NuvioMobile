@@ -864,6 +864,16 @@ private fun ExoPlayerSurface(
         }
         when (request) {
             is ManualMergeTargetRequest.Embedded -> {
+                // The capture fallback pairs through the player's own subtitle
+                // capture, whose cue list only feeds the panel when the source
+                // itself is an embedded track. With an external source (sidecar
+                // or downloaded) the panel list is published by that source and
+                // capture pairings can never reach it, so engaging the fallback
+                // there only lights the merge button with no lines and no
+                // error. For those sources the file extraction below is the
+                // only route, and its failure is reported to the panel.
+                val captureFallbackViable = learningSubtitleSelectionUrl == null &&
+                    sidecarControllerRef?.isSidecarActive() != true
                 val targetTrackNumber = request.trackId.toIntOrNull()
                 if (targetTrackNumber != null && targetTrackNumber > 0) {
                     coroutineScope.launch {
@@ -902,12 +912,16 @@ private fun ExoPlayerSurface(
                                 aligned,
                                 request.label,
                             )
-                        } else {
+                        } else if (captureFallbackViable) {
                             registerCaptureTarget(request)
+                        } else if (selectionUnchanged()) {
+                            PlayerLearningSubtitleState.showPanelMessage("合并字幕加载失败，请重试")
                         }
                     }
-                } else {
+                } else if (captureFallbackViable) {
                     registerCaptureTarget(request)
+                } else {
+                    PlayerLearningSubtitleState.showPanelMessage("无法合并所选字幕")
                 }
             }
             is ManualMergeTargetRequest.External -> {

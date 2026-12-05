@@ -2270,12 +2270,10 @@ private fun LearningSubtitlePanel(
 
         // The transport cluster (previous / play / next) is aligned to the
         // panel's true centre, independent of how wide the side clusters are:
-        // with a SpaceBetween row, adding the merge button to the right
-        // cluster pushed the transport cluster off-centre. The merge button
-        // is centred in the free span between the transport cluster's right
-        // edge (centre + 78dp) and the translate button's left edge
-        // (width - 40dp): that midpoint sits at 3/4 of the width + 19dp, so
-        // the 40dp button's left edge goes at 3/4 of the width - 1dp.
+        // with a SpaceBetween row, widening a side cluster pushed the
+        // transport cluster off-centre. The merge button sits in the left
+        // cluster, immediately after the repeat button (40dp + 8dp gap),
+        // where the thumb reaches it without crossing the transport cluster.
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2372,7 +2370,7 @@ private fun LearningSubtitlePanel(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = maxWidth * 0.75f - 1.dp)
+                    .offset(x = 48.dp)
                     .size(40.dp)
                     .clip(CircleShape)
                     .clickable(enabled = cues.isNotEmpty()) { PlayerLearningSubtitleState.manualMergePickerVisible = true },
