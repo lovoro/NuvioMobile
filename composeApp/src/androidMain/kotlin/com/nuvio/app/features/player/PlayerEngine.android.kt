@@ -762,6 +762,7 @@ private fun ExoPlayerSurface(
     // merge pick rather than the automatic bilingual configuration, so
     // clearing the merge knows it must unregister the capture target too.
     var manualMergeCaptureTargetRegistered by remember(playerSourceKey) { mutableStateOf(false) }
+    var manualMergeRequestGeneration by remember(playerSourceKey) { mutableStateOf(0L) }
     fun findSubtitleLanguageForLearning(url: String): Pair<String, String> {
         // Addon subtitles are grouped by language in the subtitle picker. Read the
         // language from that original top-level item instead of trying to infer it
@@ -829,6 +830,11 @@ private fun ExoPlayerSurface(
     }
 
     fun handleManualMergeRequest(request: ManualMergeTargetRequest?) {
+        // Every pick (and every cancel) supersedes any merge load still in
+        // flight: a long extraction from the previous pick must not keep
+        // publishing its target over the newer one, or the panel flip-flops
+        // between the two targets as their batches arrive.
+        val mergeGeneration = ++manualMergeRequestGeneration
         if (request == null) {
             if (manualMergeCaptureTargetRegistered) {
                 manualMergeCaptureTargetRegistered = false
@@ -842,7 +848,8 @@ private fun ExoPlayerSurface(
         fun selectionUnchanged(): Boolean =
             learningSubtitleSelectionGeneration == generationAtPick &&
                 learningSubtitlePrefetchTrackKey == trackKeyAtPick &&
-                learningSubtitleSelectionUrl == selectionUrlAtPick
+                learningSubtitleSelectionUrl == selectionUrlAtPick &&
+                manualMergeRequestGeneration == mergeGeneration
         fun registerCaptureTarget(embedded: ManualMergeTargetRequest.Embedded) {
             val targetFormat = exoPlayer.currentTracks.groups.asSequence()
                 .filter { it.type == C.TRACK_TYPE_TEXT }
