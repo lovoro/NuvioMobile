@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -2199,8 +2200,12 @@ private fun LearningSubtitlePanel(
         // The transport cluster (previous / play / next) is aligned to the
         // panel's true centre, independent of how wide the side clusters are:
         // with a SpaceBetween row, adding the merge button to the right
-        // cluster pushed the transport cluster off-centre.
-        Box(
+        // cluster pushed the transport cluster off-centre. The merge button
+        // is centred in the free span between the transport cluster's right
+        // edge (centre + 78dp) and the translate button's left edge
+        // (width - 40dp): that midpoint sits at 3/4 of the width + 19dp, so
+        // the 40dp button's left edge goes at 3/4 of the width - 1dp.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -2210,8 +2215,10 @@ private fun LearningSubtitlePanel(
                     .align(Alignment.CenterStart)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (repeatCurrentCue) Color(0xFFE2ECF8) else Color.Transparent)
-                    .clickable {
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
                         repeatCurrentCue = !repeatCurrentCue
                         repeatJob?.cancel()
                         repeatJob = null
@@ -2293,29 +2300,30 @@ private fun LearningSubtitlePanel(
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next sentence", tint = Color(0xFF343A43), modifier = Modifier.size(34.dp))
                 }
             }
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val manualMergeActive = PlayerLearningSubtitleState.manualMergeTargetLabel != null
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (manualMergeActive) Color(0xFFE2ECF8) else Color.Transparent)
-                        .clickable(enabled = cues.isNotEmpty()) { PlayerLearningSubtitleState.manualMergePickerVisible = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = appIconPainter(AppIconResource.PlayerMergeSubtitles),
-                        contentDescription = "Merge subtitles",
-                        tint = if (manualMergeActive) Color(0xFF3978C5) else Color(0xFF343A43),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+            val manualMergeActive = PlayerLearningSubtitleState.manualMergeTargetLabel != null
             Box(
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = maxWidth * 0.75f - 1.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = cues.isNotEmpty(),
+                    ) { PlayerLearningSubtitleState.manualMergePickerVisible = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = appIconPainter(AppIconResource.PlayerMergeSubtitles),
+                    contentDescription = "Merge subtitles",
+                    tint = if (manualMergeActive) Color(0xFF3978C5) else Color(0xFF343A43),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
                     .size(40.dp)
                     .clip(CircleShape)
                     .clickable(enabled = cues.isNotEmpty() && !PlayerLearningSubtitleState.isTranslating) {
@@ -2361,7 +2369,6 @@ private fun LearningSubtitlePanel(
                         modifier = Modifier.size(24.dp),
                     )
                 }
-            }
             }
         }
 
