@@ -842,7 +842,10 @@ object PlayerLearningSubtitleState {
 
         // The index and duplicate matching are incremental; only the immutable Compose snapshot
         // is copied for publication. Existing entries are not re-merged or re-sorted.
-        cues = partialCueEntries.map { it.cue }
+        // The manual-merge pairing is applied here like on every other publish
+        // path: this snapshot is rebuilt from the raw entries, so without it
+        // the next live cue would wipe the merged second lines.
+        cues = applyManualMergePairing(partialCueEntries.map { it.cue })
         refreshTranslationProgress()
         enqueueRealtimeTranslations(validNewCues)
         mutableStatus = LearningSubtitleStatus.PARTIAL
