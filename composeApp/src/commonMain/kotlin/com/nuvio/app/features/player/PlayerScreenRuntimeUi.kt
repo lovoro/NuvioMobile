@@ -1278,8 +1278,13 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         preferredSubtitleLanguage = playerSettingsUiState.preferredSubtitleLanguage,
         secondaryPreferredSubtitleLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
         activeOptionId = activeMergeOptionId,
-        initialLanguageKey = PlayerLearningSubtitleState.manualMergeDefaultLanguageKey
-            ?: activeMergeLanguageKey,
+        // An active merge target wins the landing language: reopening the
+        // picker should start on the language of the subtitle already
+        // merged in. Only with nothing selected does the configured
+        // default apply (the translation add-on's target language, else
+        // the device language).
+        initialLanguageKey = activeMergeLanguageKey
+            ?: PlayerLearningSubtitleState.manualMergeDefaultLanguageKey,
         onMergeTargetPicked = { request, optionId ->
             PlayerLearningSubtitleState.requestManualMergeTarget(request, optionId)
             PlayerLearningSubtitleState.manualMergePickerVisible = false
