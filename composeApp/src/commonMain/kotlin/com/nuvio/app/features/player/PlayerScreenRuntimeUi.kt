@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -2215,10 +2214,7 @@ private fun LearningSubtitlePanel(
                     .align(Alignment.CenterStart)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
+                    .clickable {
                         repeatCurrentCue = !repeatCurrentCue
                         repeatJob?.cancel()
                         repeatJob = null
@@ -2307,11 +2303,7 @@ private fun LearningSubtitlePanel(
                     .offset(x = maxWidth * 0.75f - 1.dp)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = cues.isNotEmpty(),
-                    ) { PlayerLearningSubtitleState.manualMergePickerVisible = true },
+                    .clickable(enabled = cues.isNotEmpty()) { PlayerLearningSubtitleState.manualMergePickerVisible = true },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
