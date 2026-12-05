@@ -534,8 +534,27 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         onDownloadSubtitleClick = {
                             val srt = buildLearningSubtitleSrt(PlayerLearningSubtitleState.cues)
                             if (srt.isNotBlank()) {
+                                // Name the export after the source subtitle's
+                                // language, resolving the current selection
+                                // the same way the subtitle modal does.
+                                val sourceLanguage = if (useCustomSubtitles) {
+                                    selectedAddonSubtitle?.language
+                                } else {
+                                    val tracks = serverSubtitleTracks.ifEmpty { subtitleTracks }
+                                    val selectedIndex = if (serverSubtitleTracks.isEmpty()) {
+                                        selectedSubtitleIndex
+                                    } else {
+                                        serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
+                                    }
+                                    tracks.firstOrNull { it.index == selectedIndex }?.language
+                                }
                                 exportSubtitleSrt(
-                                    learningSubtitleSrtFileName(title, activeSeasonNumber, activeEpisodeNumber),
+                                    learningSubtitleSrtFileName(
+                                        title,
+                                        activeSeasonNumber,
+                                        activeEpisodeNumber,
+                                        sourceLanguage,
+                                    ),
                                     srt,
                                 )
                             }

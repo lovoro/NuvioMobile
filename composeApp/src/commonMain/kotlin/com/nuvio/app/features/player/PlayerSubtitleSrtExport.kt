@@ -40,6 +40,7 @@ internal fun learningSubtitleSrtFileName(
     title: String,
     seasonNumber: Int? = null,
     episodeNumber: Int? = null,
+    language: String? = null,
 ): String {
     val safeTitle = title
         .replace(Regex("""[\\/:*?"<>|]"""), "_")
@@ -54,5 +55,22 @@ internal fun learningSubtitleSrtFileName(
     } else {
         ""
     }
-    return "$safeTitle$episodeSuffix.srt"
+    return "$safeTitle$episodeSuffix${learningSubtitleLanguageSuffix(language)}.srt"
+}
+
+/**
+ * The exported file is named after the source subtitle's language
+ * ("-EN", "-CN", …) so exports of the same episode in different
+ * languages do not overwrite each other. Chinese uses CN by convention
+ * for these file names; every other language uses its uppercased
+ * two-letter code. An unknown language adds no suffix.
+ */
+internal fun learningSubtitleLanguageSuffix(language: String?): String {
+    val key = subtitleLanguageKey(language)
+    if (key == SubtitleUnknownLanguageKey) return ""
+    val code = when (key) {
+        "zh" -> "CN"
+        else -> key.substringBefore('-').uppercase()
+    }
+    return if (code.isBlank()) "" else "-$code"
 }
