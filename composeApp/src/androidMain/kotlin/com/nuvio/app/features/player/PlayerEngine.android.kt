@@ -1496,6 +1496,25 @@ private fun ExoPlayerSurface(
                             sidecarControllerRef?.activeSidecarSubtitleKey == selectedUrl
                         ) {
                             PlayerLearningSubtitleState.update(restored)
+                            // A manual merge target was aligned against the
+                            // source timeline as it stood when the user picked
+                            // it. This republish can carry AutoSync's retimed
+                            // cues (or the restored originals), whose timeline
+                            // differs: re-anchor the stored target onto the
+                            // new timeline or the merged second lines stop
+                            // pairing and silently disappear.
+                            PlayerLearningSubtitleState.manualMergeTargetSnapshot()?.let { mergeSnapshot ->
+                                val (mergeLabel, mergeTargets) = mergeSnapshot
+                                coroutineScope.launch {
+                                    val realigned = alignManualMergeTargetToSource(restored, mergeTargets)
+                                    if (
+                                        sidecarLearningSelectionGeneration == selectionGeneration &&
+                                        PlayerLearningSubtitleState.manualMergeTargetLabel == mergeLabel
+                                    ) {
+                                        PlayerLearningSubtitleState.setManualMergeTarget(realigned, mergeLabel)
+                                    }
+                                }
+                            }
                             PlayerLearningSubtitleState.updateManualTranslationEnabled(
                                 translationBlockMessage == null,
                                 translationBlockMessage,

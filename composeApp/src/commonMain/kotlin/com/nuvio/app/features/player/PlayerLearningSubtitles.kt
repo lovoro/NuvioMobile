@@ -383,6 +383,14 @@ object PlayerLearningSubtitleState {
         refreshTranslationProgress()
     }
 
+    /** Snapshot of the active manual merge for engine-side maintenance. */
+    fun manualMergeTargetSnapshot(): Pair<String, List<LearningSubtitleCue>>? {
+        val label = manualMergeTargetLabel ?: return null
+        val targets = manualMergeTargetCues
+        if (targets.isEmpty()) return null
+        return label to targets
+    }
+
     /**
      * Engine callback for targets paired by the live-capture pipeline itself
      * (embedded tracks the extractor cannot address): no cue list is held
