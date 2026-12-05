@@ -877,6 +877,7 @@ private fun ExoPlayerSurface(
                 val targetTrackNumber = request.trackId.toIntOrNull()
                 if (targetTrackNumber != null && targetTrackNumber > 0) {
                     coroutineScope.launch {
+                        val accumulatedTargetCues = mutableListOf<LearningSubtitleCue>()
                         val extracted = runCatching {
                             MatroskaEmbeddedSubtitlePrefetcher.load(
                                 url = sourceUrl,
@@ -887,8 +888,16 @@ private fun ExoPlayerSurface(
                                 currentPositionMs = { exoPlayer.currentPosition },
                                 onPartialCues = { partialCues, _ ->
                                     if (partialCues.isNotEmpty() && selectionUnchanged()) {
+                                        // The prefetcher publishes per-cluster batches;
+                                        // accumulate them so pairings from earlier
+                                        // batches stay while extraction continues —
+                                        // replacing the target with each batch would
+                                        // leave only the newest cluster's lines paired.
+                                        accumulatedTargetCues += partialCues
                                         PlayerLearningSubtitleState.setManualMergeTarget(
-                                            partialCues,
+                                            accumulatedTargetCues
+                                                .distinctBy { cue -> Triple(cue.startTimeMs, cue.endTimeMs, cue.text) }
+                                                .sortedBy { cue -> cue.startTimeMs },
                                             request.label,
                                         )
                                     }
