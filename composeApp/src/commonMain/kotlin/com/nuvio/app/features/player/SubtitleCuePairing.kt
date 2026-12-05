@@ -159,18 +159,103 @@ internal fun redistributeSpanningTargetCues(
 }
 
 /**
+ * Matches two subtitle tracks one-to-one IN ORDER: sources are processed in
+ * timeline order and each may only claim a target that comes after the
+ * previously claimed one. Subtitle tracks are sequential, so the correct
+ * pairing never crosses; a purely overlap-greedy matcher, by contrast, lets
+ * a later source steal an earlier source's target whenever the two tracks
+ * were timed independently (one track lagging by roughly one cue makes each
+ * target overlap the NEXT source more than its own), which shifts a whole
+ * run of lines by one cue. Walking in order makes that cascade impossible.
+ * Within the walk, real overlaps win; the small timestamp-drift fallback
+ * applies only when no unclaimed in-range target overlaps the source.
+ */
+internal fun pairSubtitleCuesInOrder(
+    sourceCues: List<LearningSubtitleCue>,
+    targetCues: List<LearningSubtitleCue>,
+    nearestToleranceMs: Long = 1_500L,
+): List<SubtitleCuePair> {
+    if (sourceCues.isEmpty() || targetCues.isEmpty()) return emptyList()
+    val orderedSources = sourceCues.sortedBy { it.startTimeMs }
+    val orderedTargets = targetCues.sortedBy { it.startTimeMs }
+    val pairs = mutableListOf<SubtitleCuePair>()
+    var nextTarget = 0
+    for (source in orderedSources) {
+        // Targets ending well before this source starts can never match it
+        // or any later source (sources are in start order), so retire them.
+        while (nextTarget < orderedTargets.size &&
+            orderedTargets[nextTarget].endTimeMs < source.startTimeMs - nearestToleranceMs
+        ) {
+            nextTarget++
+        }
+        var bestOverlapIndex = -1
+        var bestOverlapMs = 0L
+        var bestOverlapCenterDistanceMs = Long.MAX_VALUE
+        var bestFallbackIndex = -1
+        var bestFallbackGapMs = Long.MAX_VALUE
+        var bestFallbackCenterDistanceMs = Long.MAX_VALUE
+        var scan = nextTarget
+        while (scan < orderedTargets.size &&
+            orderedTargets[scan].startTimeMs <= source.endTimeMs + nearestToleranceMs
+        ) {
+            val target = orderedTargets[scan]
+            val overlapMs = minOf(source.endTimeMs, target.endTimeMs) -
+                maxOf(source.startTimeMs, target.startTimeMs)
+            val sourceCenter = source.startTimeMs + (source.endTimeMs - source.startTimeMs) / 2L
+            val targetCenter = target.startTimeMs + (target.endTimeMs - target.startTimeMs) / 2L
+            val centerDistanceMs = kotlin.math.abs(sourceCenter - targetCenter)
+            if (overlapMs > 0L) {
+                if (overlapMs > bestOverlapMs ||
+                    (overlapMs == bestOverlapMs && centerDistanceMs < bestOverlapCenterDistanceMs)
+                ) {
+                    bestOverlapIndex = scan
+                    bestOverlapMs = overlapMs
+                    bestOverlapCenterDistanceMs = centerDistanceMs
+                }
+            } else {
+                val gapMs = when {
+                    target.endTimeMs <= source.startTimeMs -> source.startTimeMs - target.endTimeMs
+                    target.startTimeMs >= source.endTimeMs -> target.startTimeMs - source.endTimeMs
+                    else -> 0L
+                }
+                // A zero gap means the cues merely touch; do not attach a
+                // subtitle to the cue immediately before or after it.
+                if (gapMs in 1L..nearestToleranceMs &&
+                    (gapMs < bestFallbackGapMs ||
+                        (gapMs == bestFallbackGapMs && centerDistanceMs < bestFallbackCenterDistanceMs))
+                ) {
+                    bestFallbackIndex = scan
+                    bestFallbackGapMs = gapMs
+                    bestFallbackCenterDistanceMs = centerDistanceMs
+                }
+            }
+            scan++
+        }
+        val chosenIndex = if (bestOverlapIndex >= 0) bestOverlapIndex else bestFallbackIndex
+        if (chosenIndex >= 0) {
+            pairs += SubtitleCuePair(
+                sourceCue = source,
+                targetCue = orderedTargets[chosenIndex],
+            )
+            nextTarget = chosenIndex + 1
+        }
+    }
+    return pairs
+}
+
+/**
  * Pairs a complete source cue list with a manually chosen target cue list
  * (the learning panel's manual merge). Unlike the live-capture pairing, this
  * REPLACES each source cue's translation: the manually chosen track is the
  * authority for the second line, so a source cue with no match in the target
  * ends up with no translation instead of keeping a stale one.
  *
- * Pairing runs in 30-second windows over the source timeline so the
- * one-to-one matcher stays near-linear on episode-length lists; a target cue
- * claimed inside one window is excluded from later windows, keeping the
- * one-to-one guarantee across the whole list. Cues that already carry a
- * paired translation image keep it untouched (image targets are not merged
- * through this text path).
+ * Pairing uses the order-preserving matcher: the two tracks of one episode
+ * are often timed independently (per-scene drift of a second or two, plus
+ * different cue segmentation), and only an in-order walk keeps a local
+ * drift from cascading into a whole run of lines shifted by one cue.
+ * Cues that already carry a paired translation image keep it untouched
+ * (image targets are not merged through this text path).
  */
 internal fun pairLearningSubtitlesWithTarget(
     sourceCues: List<LearningSubtitleCue>,
@@ -178,36 +263,12 @@ internal fun pairLearningSubtitlesWithTarget(
 ): List<LearningSubtitleCue> {
     if (sourceCues.isEmpty() || targetCues.isEmpty()) return sourceCues
     val orderedSources = sourceCues.sortedBy { it.startTimeMs }
-    val orderedTargets = targetCues.sortedBy { it.startTimeMs }
     fun cueKey(cue: LearningSubtitleCue): String =
         "${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"
-    val claimedTargetKeys = mutableSetOf<String>()
+    val pairs = pairSubtitleCuesInOrder(orderedSources, targetCues)
     val translationBySourceKey = mutableMapOf<String, String>()
-    val windowMs = 30_000L
-    val marginMs = 2_000L
-    var windowStart = orderedSources.first().startTimeMs
-    val lastStartMs = orderedSources.last().startTimeMs
-    while (windowStart <= lastStartMs) {
-        val windowEnd = windowStart + windowMs
-        val windowSources = orderedSources.filter { source ->
-            source.startTimeMs >= windowStart && source.startTimeMs < windowEnd
-        }
-        if (windowSources.isNotEmpty()) {
-            val poolTargets = orderedTargets.filter { target ->
-                target.endTimeMs >= windowStart - marginMs &&
-                    target.startTimeMs <= windowEnd + marginMs &&
-                    cueKey(target) !in claimedTargetKeys
-            }
-            if (poolTargets.isNotEmpty()) {
-                val pairs = pairSubtitleCuesOneToOne(windowSources, poolTargets)
-                pairs.forEach { pair -> claimedTargetKeys += cueKey(pair.targetCue) }
-                val redistributed = redistributeSpanningTargetCues(pairs, windowSources)
-                redistributed.forEach { (source, text) ->
-                    translationBySourceKey[cueKey(source)] = text
-                }
-            }
-        }
-        windowStart += windowMs
+    redistributeSpanningTargetCues(pairs, orderedSources).forEach { (source, text) ->
+        translationBySourceKey[cueKey(source)] = text
     }
     return sourceCues.map { source ->
         if (source.translationImagePath != null) {
