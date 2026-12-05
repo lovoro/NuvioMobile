@@ -332,6 +332,15 @@ object PlayerLearningSubtitleState {
     var manualMergePickerVisible by mutableStateOf(false)
 
     /**
+     * Language key the merge picker opens on. The engine resolves it per
+     * selection with the same rule the translation features use: the
+     * subtitle addon's configured target language when the addon is
+     * enabled and configured, otherwise the device's first preferred
+     * language.
+     */
+    var manualMergeDefaultLanguageKey by mutableStateOf<String?>(null)
+
+    /**
      * The picker option id (SubtitleSelectionOption.id) of the active manual
      * merge target, so the picker can highlight it exactly like the official
      * subtitle modal highlights the playing subtitle. Set when the engine

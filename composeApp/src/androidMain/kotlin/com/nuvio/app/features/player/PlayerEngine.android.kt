@@ -814,6 +814,20 @@ private fun ExoPlayerSurface(
     // registering the track with live capture, exactly like the automatic
     // target registration. External picks are downloaded and parsed like an
     // external learning source.
+    // The merge picker opens on the language the translation features would
+    // target: the subtitle addon's configured target language when the
+    // addon is enabled and configured, otherwise the device's first
+    // preferred language. Resolved per selection and handed to the picker
+    // through the learning state.
+    fun resolveManualMergeDefaultLanguage() {
+        coroutineScope.launch {
+            val targetLanguage = DoubleSubtitlesLocalTranslator.configuredTargetLanguage(context)
+                ?: DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull()
+            PlayerLearningSubtitleState.manualMergeDefaultLanguageKey =
+                targetLanguage?.let { subtitleLanguageKey(it) }
+        }
+    }
+
     fun handleManualMergeRequest(request: ManualMergeTargetRequest?) {
         if (request == null) {
             if (manualMergeCaptureTargetRegistered) {
@@ -983,6 +997,7 @@ private fun ExoPlayerSurface(
                 handleManualMergeRequest(request)
             }
         }
+        if (!sameTrack) resolveManualMergeDefaultLanguage()
         if (sameTrack && learningSubtitlePrefetchStartedForTrack) {
             Log.d(TAG, "Embedded subtitle prefetch already started for track=${format.id}; keeping current job and refreshing manual translation action")
             return
@@ -2172,6 +2187,7 @@ private fun ExoPlayerSurface(
                     PlayerLearningSubtitleState.setManualMergeAction { request ->
                         handleManualMergeRequest(request)
                     }
+                    resolveManualMergeDefaultLanguage()
                     learningSubtitleLoadJob = coroutineScope.launch {
                         runCatching {
                             val rawText = withContext(Dispatchers.IO) {
