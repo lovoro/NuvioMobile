@@ -51,6 +51,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -138,6 +139,13 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val settingsCoroutineScope = rememberCoroutineScope()
     val isInPip = rememberIsInPictureInPicture()
     val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
+    val smoothLearningPositionMs = rememberSmoothLearningPositionMs(
+        snapshotPositionMs = playbackSnapshot.positionMs,
+        isPlaying = playbackSnapshot.isPlaying,
+        playbackSpeed = playbackSnapshot.playbackSpeed,
+        durationMs = playbackSnapshot.durationMs,
+    )
+    val displayedLearningPositionMs = scrubbingPositionMs ?: smoothLearningPositionMs
     val isEpisode = activeSeasonNumber != null && activeEpisodeNumber != null
     val currentGestureFeedback = liveGestureFeedback ?: gestureFeedback
     val isP2pPlaybackActive = activeTorrentInfoHash != null
@@ -418,7 +426,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         if (playerSettingsUiState.landscapeLearningModeEnabled && !learningMode && !isInPip) {
             LandscapeLearningSubtitleOverlay(
                 cues = PlayerLearningSubtitleState.cues,
-                positionMs = displayedPositionMs,
+                positionMs = displayedLearningPositionMs,
                 subtitleStyle = playerSettingsUiState.subtitleStyle,
                 modifier = if (fold != null) {
                     Modifier.fillMaxWidth().height(fold.top)
@@ -433,7 +441,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 translationService = resolveLearningTranslationServiceLetter(addonsUiState.addons),
                 cues = PlayerLearningSubtitleState.cues,
                 subtitleStyle = playerSettingsUiState.subtitleStyle,
-                positionMs = displayedPositionMs,
+                positionMs = displayedLearningPositionMs,
                 isPlaying = playbackSnapshot.isPlaying,
                 isScrubbing = scrubbingPositionMs != null,
                 seekRequestId = learningSeekRequestId,
@@ -1793,6 +1801,65 @@ private fun LandscapeLearningStyledText(
             }
         }
     }
+}
+
+private data class SmoothPositionAnchor(
+    val positionMs: Long,
+    val frameMs: Long,
+)
+
+/**
+ * Smooths the engines' 250 ms position snapshots for the learning UI only.
+ *
+ * Feeding the raw snapshot to the word highlight makes it advance in
+ * coarse steps and skip short words entirely. While playing, this
+ * re-anchors on every snapshot and advances the position per frame at
+ * the current playback speed, so the highlight glides word by word.
+ * Paused or buffering playback shows the snapshot value unchanged, and
+ * a seek re-anchors on the next snapshot. The engine snapshot itself —
+ * and every non-learning consumer of it — is untouched.
+ */
+@Composable
+private fun rememberSmoothLearningPositionMs(
+    snapshotPositionMs: Long,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    durationMs: Long,
+): Long {
+    var anchor by remember { mutableStateOf(SmoothPositionAnchor(snapshotPositionMs, -1L)) }
+    var smoothPositionMs by remember { mutableStateOf(snapshotPositionMs) }
+
+    // Re-anchor on every fresh snapshot, on play/pause changes, and on
+    // speed changes (the old speed is baked into the elapsed window).
+    LaunchedEffect(snapshotPositionMs, isPlaying, playbackSpeed) {
+        anchor = SmoothPositionAnchor(snapshotPositionMs, -1L)
+        if (!isPlaying) {
+            smoothPositionMs = snapshotPositionMs
+        }
+    }
+
+    LaunchedEffect(isPlaying, playbackSpeed) {
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameMillis { frameMs ->
+                val current = anchor
+                if (current.frameMs < 0L) {
+                    anchor = current.copy(frameMs = frameMs)
+                    smoothPositionMs = current.positionMs
+                } else {
+                    val advancedMs = ((frameMs - current.frameMs) * playbackSpeed).toLong()
+                    val candidate = current.positionMs + advancedMs
+                    smoothPositionMs = if (durationMs > 0L) {
+                        candidate.coerceIn(0L, durationMs)
+                    } else {
+                        candidate.coerceAtLeast(0L)
+                    }
+                }
+            }
+        }
+    }
+
+    return smoothPositionMs
 }
 
 @Composable
