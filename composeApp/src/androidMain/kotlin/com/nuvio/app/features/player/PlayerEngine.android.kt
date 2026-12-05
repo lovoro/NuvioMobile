@@ -888,8 +888,18 @@ private fun ExoPlayerSurface(
                         }.getOrNull()
                         if (!selectionUnchanged()) return@launch
                         if (extracted != null && extracted.cues.isNotEmpty()) {
+                            // Align first, pair second: retime the picked
+                            // track onto the source track's timeline with the
+                            // official AutoSync retimer before the state
+                            // pairs them (partials above stay unaligned; the
+                            // completed track replaces them here).
+                            val aligned = alignManualMergeTargetToSource(
+                                sourceCues = PlayerLearningSubtitleState.cues,
+                                targetCues = extracted.cues,
+                            )
+                            if (!selectionUnchanged()) return@launch
                             PlayerLearningSubtitleState.setManualMergeTarget(
-                                extracted.cues,
+                                aligned,
                                 request.label,
                             )
                         } else {
@@ -941,8 +951,15 @@ private fun ExoPlayerSurface(
                                 )
                             }
                         }
+                        // Align first, pair second, same as the embedded
+                        // target path: retime onto the source timeline with
+                        // the official AutoSync retimer before pairing.
+                        val aligned = alignManualMergeTargetToSource(
+                            sourceCues = PlayerLearningSubtitleState.cues,
+                            targetCues = parsed,
+                        )
                         if (selectionUnchanged()) {
-                            PlayerLearningSubtitleState.setManualMergeTarget(parsed, request.label)
+                            PlayerLearningSubtitleState.setManualMergeTarget(aligned, request.label)
                         }
                     }.onFailure {
                         if (selectionUnchanged()) {
