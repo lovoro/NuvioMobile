@@ -249,14 +249,19 @@ internal fun readLocalSubtitleText(url: String): String {
     val context = requireNotNull(PlayerSettingsStorage.applicationContext()) {
         "No application context for local subtitle read"
     }
+    val scheme = url.substringBefore(':', missingDelimiterValue = "").lowercase()
     val bytes = when {
-        url.startsWith("content://", ignoreCase = true) ->
+        scheme == "content" ->
             requireNotNull(
                 context.contentResolver.openInputStream(Uri.parse(url)),
             ) { "Cannot open $url" }.use { it.readBytes() }
-        url.startsWith("file://", ignoreCase = true) -> {
+        scheme == "file" -> {
+            // File.toURI() produces "file:/path" (single slash), so match on
+            // the scheme rather than a "file://" prefix.
             val file = runCatching { File(URI(url)) }
-                .getOrElse { File(url.removePrefix("file://")) }
+                .getOrElse {
+                    File(url.removePrefix("file://").removePrefix("file:"))
+                }
             file.readBytes()
         }
         url.startsWith("/") -> File(url).readBytes()
