@@ -1478,6 +1478,11 @@
     <string name="player_subtitle_tag_simplified">Simplified</string>
     <string name="player_subtitle_tag_traditional">Traditional</string>
     <string name="player_subtitle_tag_bilingual">Bilingual</string>
+    <string name="player_subtitle_tag_hong_kong">Hong Kong</string>
+    <string name="player_subtitle_tag_macao">Macao</string>
+    <string name="player_subtitle_tag_brazil">Brazil</string>
+    <string name="player_subtitle_tag_portugal">Portugal</string>
+    <string name="player_subtitle_tag_latin_america">Latin America</string>
     <string name="player_subtitle_tag_ai">AI</string>
     <string name="subtitle_language_unknown">Unknown</string>
     <string name="theme_amber">Amber</string>

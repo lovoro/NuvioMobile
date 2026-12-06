@@ -143,15 +143,7 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
         // ai_translated flag. Anything else stays untagged.
         val langCode = obj.stringValue("lang_code")?.lowercase()
         val rawLanguage = language.trim().lowercase()
-        val languageTag = when {
-            langCode == "ze" || rawLanguage == "zhe" || rawLanguage.contains("bilingual") ->
-                AddonSubtitleLanguageTag.Bilingual
-            langCode == "zh-tw" || rawLanguage == "zht" ->
-                AddonSubtitleLanguageTag.Traditional
-            langCode == "zh-cn" || rawLanguage == "zhs" ->
-                AddonSubtitleLanguageTag.Simplified
-            else -> null
-        }
+        val languageTag = addonSubtitleLanguageTag(langCode, rawLanguage)
         val aiTranslated = obj["ai_translated"]?.jsonPrimitive?.booleanOrNull == true
         val addonProvidedId = obj.stringValue("id")
         AddonSubtitle(
@@ -180,6 +172,52 @@ private fun AddonResource.supportsSubtitleType(type: String, videoId: String): B
     val canonical = canonicalSubtitleType(type)
     val typeMatches = types.isEmpty() || types.any { canonicalSubtitleType(it).equals(canonical, ignoreCase = true) }
     return typeMatches && (idPrefixes.isEmpty() || idPrefixes.any { videoId.startsWith(it) })
+}
+
+/**
+ * Derives the variant tag from the codes an addon reports. lang_code wins;
+ * the raw lang is only used when it is shaped like a code (pt-br, zht, ...),
+ * never when it is a free-form label. A code without a region/script suffix
+ * carries no variant and stays untagged; a suffix the app has no name for
+ * becomes a Raw tag shown as the original letters.
+ */
+private fun addonSubtitleLanguageTag(
+    langCode: String?,
+    rawLanguage: String,
+): AddonSubtitleLanguageTag? {
+    if (rawLanguage.contains("bilingual")) return AddonSubtitleLanguageTag.Bilingual
+    val codeLike = rawLanguage.takeIf { it.matches(Regex("""[a-z]{2,3}(-[a-z0-9]{2,8})*""")) }
+    val code = (langCode ?: codeLike)?.replace('_', '-') ?: return null
+    when (code) {
+        "ze", "zhe" -> return AddonSubtitleLanguageTag.Bilingual
+        "zht" -> return AddonSubtitleLanguageTag.Traditional
+        "zhs" -> return AddonSubtitleLanguageTag.Simplified
+    }
+    val base = code.substringBefore('-')
+    val suffix = code.substringAfter('-', "")
+    if (suffix.isEmpty()) return null
+    fun raw() = AddonSubtitleLanguageTag.Raw(
+        if (suffix.length <= 3) suffix.uppercase() else suffix.replaceFirstChar { it.uppercase() },
+    )
+    return when (base) {
+        "zh", "zho", "chi" -> when (suffix) {
+            "cn", "hans" -> AddonSubtitleLanguageTag.Simplified
+            "tw", "hant" -> AddonSubtitleLanguageTag.Traditional
+            "hk" -> AddonSubtitleLanguageTag.HongKong
+            "mo" -> AddonSubtitleLanguageTag.Macao
+            else -> raw()
+        }
+        "pt" -> when (suffix) {
+            "br" -> AddonSubtitleLanguageTag.Brazil
+            "pt" -> AddonSubtitleLanguageTag.Portugal
+            else -> raw()
+        }
+        "es" -> when (suffix) {
+            "419" -> AddonSubtitleLanguageTag.LatinAmerica
+            else -> raw()
+        }
+        else -> raw()
+    }
 }
 
 private fun JsonObject.stringValue(name: String): String? =

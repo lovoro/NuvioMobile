@@ -62,6 +62,11 @@ import nuvio.composeapp.generated.resources.compose_player_style
 import nuvio.composeapp.generated.resources.compose_player_subtitles
 import nuvio.composeapp.generated.resources.player_subtitle_tag_ai
 import nuvio.composeapp.generated.resources.player_subtitle_tag_bilingual
+import nuvio.composeapp.generated.resources.player_subtitle_tag_brazil
+import nuvio.composeapp.generated.resources.player_subtitle_tag_hong_kong
+import nuvio.composeapp.generated.resources.player_subtitle_tag_latin_america
+import nuvio.composeapp.generated.resources.player_subtitle_tag_macao
+import nuvio.composeapp.generated.resources.player_subtitle_tag_portugal
 import nuvio.composeapp.generated.resources.player_subtitle_tag_simplified
 import nuvio.composeapp.generated.resources.player_subtitle_tag_traditional
 import nuvio.composeapp.generated.resources.settings_playback_option_forced
@@ -501,13 +506,25 @@ internal fun SubtitleOptionRow(
                 )
                 languageTag?.let { tag ->
                     SubtitleFormatChip(
-                        label = stringResource(
-                            when (tag) {
-                                AddonSubtitleLanguageTag.Simplified -> Res.string.player_subtitle_tag_simplified
-                                AddonSubtitleLanguageTag.Traditional -> Res.string.player_subtitle_tag_traditional
-                                AddonSubtitleLanguageTag.Bilingual -> Res.string.player_subtitle_tag_bilingual
-                            },
-                        ),
+                        label = when (tag) {
+                            is AddonSubtitleLanguageTag.Raw -> tag.text
+                            AddonSubtitleLanguageTag.Simplified ->
+                                stringResource(Res.string.player_subtitle_tag_simplified)
+                            AddonSubtitleLanguageTag.Traditional ->
+                                stringResource(Res.string.player_subtitle_tag_traditional)
+                            AddonSubtitleLanguageTag.Bilingual ->
+                                stringResource(Res.string.player_subtitle_tag_bilingual)
+                            AddonSubtitleLanguageTag.HongKong ->
+                                stringResource(Res.string.player_subtitle_tag_hong_kong)
+                            AddonSubtitleLanguageTag.Macao ->
+                                stringResource(Res.string.player_subtitle_tag_macao)
+                            AddonSubtitleLanguageTag.Brazil ->
+                                stringResource(Res.string.player_subtitle_tag_brazil)
+                            AddonSubtitleLanguageTag.Portugal ->
+                                stringResource(Res.string.player_subtitle_tag_portugal)
+                            AddonSubtitleLanguageTag.LatinAmerica ->
+                                stringResource(Res.string.player_subtitle_tag_latin_america)
+                        },
                         selected = selected,
                     )
                 }

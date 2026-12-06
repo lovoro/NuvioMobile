@@ -1454,6 +1454,11 @@
     <string name="player_subtitle_tag_simplified">簡體</string>
     <string name="player_subtitle_tag_traditional">繁體</string>
     <string name="player_subtitle_tag_bilingual">雙語</string>
+    <string name="player_subtitle_tag_hong_kong">香港</string>
+    <string name="player_subtitle_tag_macao">澳門</string>
+    <string name="player_subtitle_tag_brazil">巴西</string>
+    <string name="player_subtitle_tag_portugal">葡萄牙</string>
+    <string name="player_subtitle_tag_latin_america">拉美</string>
     <string name="player_subtitle_tag_ai">AI</string>
     <string name="subtitle_language_unknown">未知</string>
     <string name="theme_amber">琥珀</string>

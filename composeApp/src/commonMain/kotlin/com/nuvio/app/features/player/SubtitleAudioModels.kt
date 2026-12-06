@@ -43,11 +43,22 @@ internal fun subtitleFormatBadgeForCodec(codec: String?): SubtitleFormatBadge? =
         else -> null
     }
 
-/** Script/variant tag an addon explicitly reports for a subtitle, when it does. */
-enum class AddonSubtitleLanguageTag {
-    Simplified,
-    Traditional,
-    Bilingual,
+/**
+ * Variant tag an addon explicitly reports for a subtitle: the script or
+ * region flavour within one language (Simplified vs Traditional Chinese,
+ * Brazilian vs European Portuguese, ...). Variants the app has no name
+ * for are carried as [Raw] and displayed as the original letters.
+ */
+sealed interface AddonSubtitleLanguageTag {
+    data object Simplified : AddonSubtitleLanguageTag
+    data object Traditional : AddonSubtitleLanguageTag
+    data object Bilingual : AddonSubtitleLanguageTag
+    data object HongKong : AddonSubtitleLanguageTag
+    data object Macao : AddonSubtitleLanguageTag
+    data object Brazil : AddonSubtitleLanguageTag
+    data object Portugal : AddonSubtitleLanguageTag
+    data object LatinAmerica : AddonSubtitleLanguageTag
+    data class Raw(val text: String) : AddonSubtitleLanguageTag
 }
 
 data class AddonSubtitle(
