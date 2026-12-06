@@ -1276,9 +1276,20 @@ private fun learningSubtitleWords(text: String): List<LearningSubtitleWord> {
                 }
             }
             val word = token.substring(wordStart, wordEnd)
-            if (learningSubtitleScript(word) != LearningSubtitleScript.Unknown) {
+            // Pure numbers (15, 2024) contain no letters, so the script gate
+            // classifies them as Unknown and would drop them — but they are
+            // spoken words and must take part in highlighting like any other.
+            val isNumberWord = word.any { it.isDigit() } &&
+                word.all {
+                    it.isDigit() || it == '\'' || it == '’' || it == '-' || it == '‐' || it == '‑'
+                }
+            if (learningSubtitleScript(word) != LearningSubtitleScript.Unknown || isNumberWord) {
+                // A percent sign directly after a number belongs to the same
+                // spoken token ("15%" reads as one unit), so box it together.
+                val highlightEnd =
+                    if (isNumberWord && token.getOrNull(wordEnd) == '%') wordEnd + 1 else wordEnd
                 result += LearningSubtitleWord(
-                    highlightRange = (tokenStart + wordStart)..(tokenStart + wordEnd - 1),
+                    highlightRange = (tokenStart + wordStart)..(tokenStart + highlightEnd - 1),
                     weightToken = token.substring(wordStart),
                     // Line breaks are not all equivalent: a completed sentence usually
                     // has a longer spoken pause than a comma or a visual wrap without punctuation.
