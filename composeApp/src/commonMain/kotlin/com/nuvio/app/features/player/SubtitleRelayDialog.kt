@@ -26,6 +26,9 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.player_relay_address_hint
+import nuvio.composeapp.generated.resources.player_relay_ai_instructions
+import nuvio.composeapp.generated.resources.player_relay_copy_instructions
+import nuvio.composeapp.generated.resources.player_relay_status_copied
 import nuvio.composeapp.generated.resources.player_relay_address_label
 import nuvio.composeapp.generated.resources.player_relay_close
 import nuvio.composeapp.generated.resources.player_relay_code_label
@@ -107,7 +110,9 @@ internal fun SubtitleRelayDialog(
                             if (ok) {
                                 SubtitleRelayStore.saveLastCode(newCode)
                                 code = newCode
-                                clipboard.setText(AnnotatedString(newCode))
+                                clipboard.setText(
+                                    AnnotatedString(relayAiInstructions(base, newCode)),
+                                )
                                 status = getString(Res.string.player_relay_status_uploaded, newCode)
                             } else {
                                 status = getString(Res.string.player_relay_status_upload_failed)
@@ -184,6 +189,38 @@ internal fun SubtitleRelayDialog(
                         Text(stringResource(Res.string.player_relay_fetch))
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            val base = baseUrl.trim()
+                            val copyCode = normalizeRelayCode(code)
+                            if (base.isBlank() || !base.startsWith("http", ignoreCase = true)) {
+                                scope.launch {
+                                    status = getString(Res.string.player_relay_status_no_address)
+                                }
+                                return@TextButton
+                            }
+                            if (!isValidRelayCode(copyCode)) {
+                                scope.launch {
+                                    status = getString(Res.string.player_relay_status_bad_code)
+                                }
+                                return@TextButton
+                            }
+                            scope.launch {
+                                clipboard.setText(
+                                    AnnotatedString(relayAiInstructions(base, copyCode)),
+                                )
+                                status = getString(Res.string.player_relay_status_copied)
+                            }
+                        },
+                    ) {
+                        Text(stringResource(Res.string.player_relay_copy_instructions))
+                    }
+                }
                 status?.let { message ->
                     Text(
                         message,
@@ -203,3 +240,15 @@ internal fun SubtitleRelayDialog(
         }
     }
 }
+
+/**
+ * The ready-to-paste instruction text for any AI chat: it carries the
+ * relay read URL for [code] under [baseUrl] plus the standing bilingual
+ * translation requirements, so the user sends one paste and nothing else.
+ */
+private suspend fun relayAiInstructions(baseUrl: String, code: String): String =
+    getString(
+        Res.string.player_relay_ai_instructions,
+        baseUrl.trim().trimEnd('/') + "/api/inbox/" + code,
+        code,
+    )

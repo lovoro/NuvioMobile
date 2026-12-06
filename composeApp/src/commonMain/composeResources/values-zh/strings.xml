@@ -1430,12 +1430,15 @@
     <string name="player_relay_status_no_address">请先填写中转地址</string>
     <string name="player_relay_status_no_cues">当前还没有可上传的字幕</string>
     <string name="player_relay_status_uploading">正在上传…</string>
-    <string name="player_relay_status_uploaded">口令 %1$s 已复制，把它粘到聊天里发给 Muse</string>
+    <string name="player_relay_status_uploaded">口令 %1$s 的完整说明已复制，粘贴到任意 AI 对话发送即可</string>
     <string name="player_relay_status_upload_failed">上传失败，请检查中转地址和网络</string>
     <string name="player_relay_status_fetching">正在取回…</string>
     <string name="player_relay_status_pending">还没翻好，稍后再取</string>
     <string name="player_relay_status_fetch_failed">取回失败</string>
     <string name="player_relay_status_bad_code">口令不对</string>
+    <string name="player_relay_ai_instructions">请打开这个链接，读取里面的英文字幕全文：\n%1$s\n读完先告诉我总共多少条。然后翻译成中英双语字幕：序号和时间轴完全不变，英文原文一字不改，每条英文下面加一行简体中文翻译；俚语和笑话按意思翻，不要直译，中文自然口语化。分段输出，每段注明是第几条到第几条，不要漏条、不要合并条目。我说“继续”你再输出下一段。\n口令：%2$s</string>
+    <string name="player_relay_copy_instructions">复制给 AI 的说明</string>
+    <string name="player_relay_status_copied">说明已复制，粘贴到任意 AI 对话发送即可</string>
     <string name="player_export_subtitle">导出字幕</string>
     <string name="player_imported_subtitle_source">本地导入</string>
     <string name="player_import_subtitle_success">已导入字幕：%1$s</string>

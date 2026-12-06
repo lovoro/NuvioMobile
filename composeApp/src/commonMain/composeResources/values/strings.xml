@@ -1486,12 +1486,15 @@
     <string name="player_relay_status_no_address">Enter the relay address first</string>
     <string name="player_relay_status_no_cues">No subtitle to upload yet</string>
     <string name="player_relay_status_uploading">Uploading…</string>
-    <string name="player_relay_status_uploaded">Code %1$s copied — paste it to Muse in chat</string>
+    <string name="player_relay_status_uploaded">Full instructions for code %1$s copied — paste them into any AI chat</string>
     <string name="player_relay_status_upload_failed">Upload failed — check the relay address and network</string>
     <string name="player_relay_status_fetching">Fetching…</string>
     <string name="player_relay_status_pending">Not translated yet — fetch again later</string>
     <string name="player_relay_status_fetch_failed">Fetch failed</string>
     <string name="player_relay_status_bad_code">Invalid code</string>
+    <string name="player_relay_ai_instructions">Open this link and read the full English subtitle file:\n%1$s\nFirst tell me how many cues it has in total. Then translate it into a bilingual subtitle: keep every cue number and timestamp exactly unchanged, keep the English lines verbatim, and add one line of Simplified Chinese under each cue. Translate slang and jokes by meaning, not literally; keep the Chinese natural and conversational. Output in segments, each labeled with its cue range; do not skip or merge cues. Output the first segment, and continue only when I say "continue".\nCode: %2$s</string>
+    <string name="player_relay_copy_instructions">Copy instructions for AI</string>
+    <string name="player_relay_status_copied">Instructions copied — paste them into any AI chat</string>
     <string name="player_export_subtitle">Export subtitle</string>
     <string name="player_imported_subtitle_source">Local import</string>
     <string name="player_import_subtitle_success">Subtitle imported: %1$s</string>
