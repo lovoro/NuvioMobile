@@ -345,6 +345,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         } else {
             loadImportedSubtitleRecords(videoKey).map { it.toAddonSubtitle() }
         }
+        importedSubtitlesLoadedVideoKey = videoKey
+        refreshTracks()
     }
 
     LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, preferredAudioLanguageTargets) {

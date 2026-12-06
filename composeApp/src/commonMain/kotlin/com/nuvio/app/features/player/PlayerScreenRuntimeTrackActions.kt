@@ -188,6 +188,13 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
         }
         PersistedSubtitleSelectionType.ADDON -> {
             if (!isUserExplicitSubtitleSelection) {
+                // A persisted imported subtitle can only be matched once this
+                // video's imported records have been loaded from disk.
+                val persistedUrl = preference.addonSubtitleUrl
+                if (!persistedUrl.isNullOrBlank() && persistedUrl.isLocalSubtitleUri()) {
+                    val videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl
+                    if (importedSubtitlesLoadedVideoKey != videoKey) return false
+                }
                 val fetchKey = addonSubtitleFetchKey.takeUnless {
                     activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()
                 }
@@ -197,7 +204,7 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
                 )
                 if (effectiveFetchKey != null && autoFetchedAddonSubtitlesForKey != effectiveFetchKey) return false
 
-                val subtitle = findPersistedAddonSubtitle(addonSubtitles, preference)
+                val subtitle = findPersistedAddonSubtitle(allAddonSubtitles, preference)
                 val canRestoreWhileLoading = subtitle != null && (
                     subtitle.url == preference.addonSubtitleUrl ||
                         preference.addonSubtitleAddonName.isNullOrBlank() ||
