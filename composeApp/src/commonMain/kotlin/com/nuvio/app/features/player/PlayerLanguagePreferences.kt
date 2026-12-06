@@ -211,6 +211,9 @@ private val LanguageCodeAliases = mapOf(
     "kor" to "ko",
     "zho" to "zh",
     "chi" to "zh",
+    // OpenSubtitles' legacy code for Chinese, used for its bilingual
+    // Chinese-English subtitles; without it those tracks group as unknown.
+    "zhe" to "zh",
     "zht" to "zh-TW",
     "zhs" to "zh-CN",
     "chi-tw" to "zh-TW",

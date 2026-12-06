@@ -332,7 +332,7 @@ internal class SubtitleCandidatePool(
         private val variantCodes = mapOf(
             "pob" to "por-BR", "pb" to "por-BR",
             "spl" to "spa-419", "ea" to "spa-419", "spn" to "spa", "sp" to "spa",
-            "zht" to "zho-Hant", "zhs" to "zho",
+            "zht" to "zho-Hant", "zhs" to "zho", "zhe" to "zho",
         )
         private val brazilian = setOf("br", "bra", "brazil", "brasil", "brazilian", "brasileiro")
         private val latinAmerican = setOf("419", "la", "lat", "latam", "latin", "latino", "latinoamericano", "mx")

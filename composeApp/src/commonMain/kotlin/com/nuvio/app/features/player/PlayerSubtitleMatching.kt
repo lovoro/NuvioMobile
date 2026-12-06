@@ -74,6 +74,7 @@ internal object SubtitleLanguageMatching {
         "slk" to "sk",
         "slo" to "sk",
         "slv" to "sl",
+        "zhe" to "zh",
         "zht" to "zh-tw",
         "zhs" to "zh-cn",
         "chi-tw" to "zh-tw",
