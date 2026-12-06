@@ -1044,6 +1044,30 @@ private fun ExoPlayerSurface(
                 handleManualMergeRequest(request)
             }
         }
+        if (!sameTrack || !PlayerLearningSubtitleState.hasTranslationCacheRestorer) {
+            // The external-subtitle paths restore cached translations inside
+            // their publish callbacks; embedded selections publish through
+            // the learning state's own funnels instead, so install the
+            // restorer those funnels offer each publish to. Guarded exactly
+            // like the manual translation action above, and retired by the
+            // state whenever that action is replaced or cleared.
+            PlayerLearningSubtitleState.setTranslationCacheRestorer { cuesToRestore ->
+                if (learningSubtitleSelectionGeneration != selectionGeneration ||
+                    learningSubtitlePrefetchTrackKey != trackKey ||
+                    learningSubtitleSelectionUrl != null ||
+                    selectedExternalSubtitleMimeType != null
+                ) {
+                    cuesToRestore
+                } else {
+                    DoubleSubtitlesLocalTranslator.restoreCachedTranslations(
+                        context,
+                        cacheKey,
+                        cuesToRestore,
+                        requiredSourceLanguage = format.language.orEmpty(),
+                    )
+                }
+            }
+        }
         if (!sameTrack) resolveManualMergeDefaultLanguage()
         if (sameTrack && learningSubtitlePrefetchStartedForTrack) {
             Log.d(TAG, "Embedded subtitle prefetch already started for track=${format.id}; keeping current job and refreshing manual translation action")

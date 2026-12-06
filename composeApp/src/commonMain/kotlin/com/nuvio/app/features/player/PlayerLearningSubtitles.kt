@@ -319,6 +319,65 @@ object PlayerLearningSubtitleState {
     private var translationGeneration = 0L
     val hasManualTranslationAction: Boolean get() = manualTranslationAction != null
 
+    // Load-time restore of previously translated cues from the local cache.
+    // The external-subtitle paths restore inside their publish callbacks, but
+    // embedded selections publish through this state's own funnels (live
+    // capture, extraction partials, full-list updates), so the engine installs
+    // a restorer next to its manual translation action and every publish
+    // offers its still-untranslated cues to it. The restorer is retired
+    // whenever the translation action is replaced or cleared, so it can never
+    // outlive the selection that installed it.
+    private var translationCacheRestorer: (suspend (List<LearningSubtitleCue>) -> List<LearningSubtitleCue>)? = null
+    private var translationCacheRestoreGeneration = 0L
+    private val translationCacheRestoreAttemptedKeys = HashSet<String>()
+    val hasTranslationCacheRestorer: Boolean get() = translationCacheRestorer != null
+
+    fun setTranslationCacheRestorer(
+        restorer: (suspend (List<LearningSubtitleCue>) -> List<LearningSubtitleCue>)?,
+    ) {
+        translationCacheRestorer = restorer
+        translationCacheRestoreGeneration += 1L
+        synchronized(translationCacheRestoreAttemptedKeys) { translationCacheRestoreAttemptedKeys.clear() }
+    }
+
+    private fun clearTranslationCacheRestorer() {
+        translationCacheRestorer = null
+        translationCacheRestoreGeneration += 1L
+        synchronized(translationCacheRestoreAttemptedKeys) { translationCacheRestoreAttemptedKeys.clear() }
+    }
+
+    private fun translationCacheRestoreKey(cue: LearningSubtitleCue): String =
+        "${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}"
+
+    private fun scheduleTranslationCacheRestore(publishedCues: List<LearningSubtitleCue>) {
+        val restorer = translationCacheRestorer ?: return
+        val candidates = synchronized(translationCacheRestoreAttemptedKeys) {
+            publishedCues.filter { cue ->
+                cue.text.isNotBlank() && cue.translationText.isNullOrBlank() &&
+                    cue.translationImagePath == null &&
+                    translationCacheRestoreAttemptedKeys.add(translationCacheRestoreKey(cue))
+            }
+        }
+        if (candidates.isEmpty()) return
+        val generation = translationCacheRestoreGeneration
+        realtimeTranslationScope.launch {
+            val restored = runCatching { restorer(candidates) }.getOrDefault(emptyList())
+            val restoredWithText = restored.filter { !it.translationText.isNullOrBlank() }
+            if (restoredWithText.isEmpty() || generation != translationCacheRestoreGeneration) return@launch
+            withContext(Dispatchers.Main.immediate) {
+                if (generation != translationCacheRestoreGeneration) return@withContext
+                // A manual merge or a translation run may have filled some of
+                // these cues while the cache was being read; only fill cues
+                // that are still blank so the restore never overwrites a
+                // fresher second line.
+                val stillBlankKeys = cues.filter { it.translationText.isNullOrBlank() }
+                    .mapTo(HashSet()) { translationCacheRestoreKey(it) }
+                val applicable = restoredWithText.filter { translationCacheRestoreKey(it) in stillBlankKeys }
+                if (applicable.isNotEmpty()) applyTranslations(applicable)
+            }
+        }
+    }
+
     // Manual merge: the user picks any other subtitle (embedded track or
     // addon file) and its cues are paired into the panel as the second line,
     // replacing whatever the automatic bilingual pairing produced. The engine
@@ -538,6 +597,7 @@ object PlayerLearningSubtitleState {
     private fun publishCombined(live: List<LearningSubtitleCue>) {
         cues = applyManualMergePairing(mergeCueLists(live, prefetchedCues))
         refreshTranslationProgress()
+        scheduleTranslationCacheRestore(cues)
     }
 
     /** Removes automatically merged/translated text while preserving the source subtitle timeline. */
@@ -632,6 +692,10 @@ object PlayerLearningSubtitleState {
 
     fun setManualTranslationAction(action: (suspend (List<LearningSubtitleCue>, Long, suspend (List<LearningSubtitleCue>) -> Unit) -> List<LearningSubtitleCue>)?) {
         manualTranslationAction = action
+        // The cache restorer belongs to the selection that installed the
+        // current action; replacing or clearing the action retires it. The
+        // embedded selection installs its restorer right after its action.
+        clearTranslationCacheRestorer()
         if (action != null) realtimeTranslationAction = action
         translationGeneration += 1L
         isTranslating = false
@@ -855,6 +919,7 @@ object PlayerLearningSubtitleState {
         // the next live cue would wipe the merged second lines.
         cues = applyManualMergePairing(partialCueEntries.map { it.cue })
         refreshTranslationProgress()
+        scheduleTranslationCacheRestore(cues)
         enqueueRealtimeTranslations(validNewCues)
         mutableStatus = LearningSubtitleStatus.PARTIAL
         loadingSubtitleName = null
@@ -884,6 +949,7 @@ object PlayerLearningSubtitleState {
         activeLiveCues.clear()
         cues = applyManualMergePairing(mergeCueLists(newCues, translatedPartialCues))
         refreshTranslationProgress()
+        scheduleTranslationCacheRestore(cues)
         mutableStatus = if (cues.isEmpty()) LearningSubtitleStatus.UNSUPPORTED else LearningSubtitleStatus.READY
         loadingSubtitleName = null
     }
