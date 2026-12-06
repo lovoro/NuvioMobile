@@ -50,6 +50,21 @@ private fun writeIndex(dir: File, index: JSONArray) {
     check(temporary.renameTo(dir.resolve("index.json")))
 }
 
+internal actual suspend fun storeImportedSubtitleBytes(
+    videoKey: String,
+    fileName: String,
+    bytes: ByteArray,
+): ImportedSubtitleRecord {
+    require(videoKey.isNotBlank()) { "Missing video key" }
+    require(bytes.size <= MaxImportedSubtitleBytes) { "Subtitle file is too large" }
+    val context = requireNotNull(PlayerSettingsStorage.applicationContext()) {
+        "No application context for subtitle import"
+    }
+    return withContext(Dispatchers.IO) {
+        storeImportedSubtitle(context, videoKey, fileName, bytes)
+    }
+}
+
 internal actual suspend fun loadImportedSubtitleRecords(
     videoKey: String,
 ): List<ImportedSubtitleRecord> {
@@ -142,6 +157,15 @@ private fun importSubtitleFile(
         }
         output.toByteArray()
     }
+    return storeImportedSubtitle(context, videoKey, fileName, bytes)
+}
+
+private fun storeImportedSubtitle(
+    context: Context,
+    videoKey: String,
+    fileName: String,
+    bytes: ByteArray,
+): ImportedSubtitleRecord {
     val text = decodeSubtitleBytes(bytes)
     require(looksLikeSubtitle(text)) { "Selected file is not a subtitle" }
 

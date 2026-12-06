@@ -24,6 +24,18 @@ internal expect suspend fun loadImportedSubtitleRecords(
 ): List<ImportedSubtitleRecord>
 
 /**
+ * Stores subtitle bytes obtained from the network (the subtitle relay's
+ * finished translation) exactly as if the user had picked that file in the
+ * import picker: validated, written under the video's imported-subtitles
+ * directory, indexed, and returned as a record.
+ */
+internal expect suspend fun storeImportedSubtitleBytes(
+    videoKey: String,
+    fileName: String,
+    bytes: ByteArray,
+): ImportedSubtitleRecord
+
+/**
  * Remembers a launcher for the system file picker. Invoking the returned
  * function with the current video's key opens the picker; a picked file is
  * stored against that key and reported through [onResult].

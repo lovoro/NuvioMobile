@@ -141,6 +141,7 @@ internal fun PlayerControlActions(
     onSubtitleAutomationSettingsClick: (() -> Unit)? = null,
     onDownloadSubtitleClick: (() -> Unit)? = null,
     onImportSubtitleClick: (() -> Unit)? = null,
+    onRelayClick: (() -> Unit)? = null,
 ) {
     val actions = playerControlActions(
         playbackSnapshot = playbackSnapshot,
@@ -230,6 +231,16 @@ internal fun PlayerControlActions(
                                     onDownloadSubtitleClick()
                                 },
                             )
+                            if (onRelayClick != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.player_relay_subtitle)) },
+                                    onClick = {
+                                        importExportMenuOpen = false
+                                        onInteraction()
+                                        onRelayClick()
+                                    },
+                                )
+                            }
                         }
                     }
                 } else if (onDownloadSubtitleClick != null) {

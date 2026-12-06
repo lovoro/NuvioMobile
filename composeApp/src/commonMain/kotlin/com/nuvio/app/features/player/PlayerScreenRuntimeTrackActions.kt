@@ -130,6 +130,20 @@ internal fun PlayerScreenRuntime.selectAddonSubtitle(addon: AddonSubtitle) {
     if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
 }
 
+/**
+ * Applies a freshly stored imported subtitle (from the file picker or the
+ * relay): lists it with the video's imported subtitles and selects it, the
+ * same end state as the import picker's success path.
+ */
+internal suspend fun PlayerScreenRuntime.applyImportedSubtitleRecord(
+    record: ImportedSubtitleRecord,
+) {
+    val entry = record.toAddonSubtitle()
+    importedAddonSubtitles =
+        (importedAddonSubtitles + entry).distinctBy { it.id }
+    selectAddonSubtitle(entry)
+}
+
 internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonSubtitle) {
     updateTrackPreference { current ->
         current.copy(

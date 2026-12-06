@@ -13,3 +13,10 @@ internal actual fun rememberImportedSubtitlePickerLauncher(
 ): (String) -> Unit = remember {
     { onResult(Result.failure(UnsupportedOperationException("Subtitle import is not supported on this platform"))) }
 }
+
+internal actual suspend fun storeImportedSubtitleBytes(
+    videoKey: String,
+    fileName: String,
+    bytes: ByteArray,
+): ImportedSubtitleRecord =
+    throw UnsupportedOperationException("Subtitle import is not supported on this platform")

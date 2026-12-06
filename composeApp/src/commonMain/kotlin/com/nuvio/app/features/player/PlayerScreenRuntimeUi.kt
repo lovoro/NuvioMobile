@@ -132,6 +132,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val runtime = this
     val exportSubtitleSrt = rememberPlayerSubtitleSrtExporter()
     var showSubtitleAutomationSettingsDialog by remember { mutableStateOf(false) }
+    var showRelayDialog by remember { mutableStateOf(false) }
     var showClearSubtitleCacheConfirmation by remember { mutableStateOf(false) }
     var isClearingSubtitleCache by remember { mutableStateOf(false) }
     var subtitleCacheClearMessage by remember { mutableStateOf<String?>(null) }
@@ -141,10 +142,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val importSubtitleLauncher = rememberImportedSubtitlePickerLauncher { result ->
         result.onSuccess { record ->
             settingsCoroutineScope.launch {
-                val entry = record.toAddonSubtitle()
-                importedAddonSubtitles =
-                    (importedAddonSubtitles + entry).distinctBy { it.id }
-                selectAddonSubtitle(entry)
+                applyImportedSubtitleRecord(record)
                 PlayerLearningSubtitleState.showPanelMessage(
                     getString(Res.string.player_import_subtitle_success, record.fileName),
                 )
@@ -559,6 +557,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         showResizeModeAction = false,
                         expandAllActions = true,
                         onSubtitleAutomationSettingsClick = { showSubtitleAutomationSettingsDialog = true },
+                        onRelayClick = { showRelayDialog = true },
                         onImportSubtitleClick = {
                             importSubtitleLauncher(
                                 activeVideoId?.takeIf { it.isNotBlank() }
@@ -921,6 +920,27 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 }
             }
         }
+    }
+
+    if (showRelayDialog) {
+        SubtitleRelayDialog(
+            uploadFileName = learningSubtitleSrtFileName(
+                title,
+                activeSeasonNumber,
+                activeEpisodeNumber,
+            ),
+            videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl.orEmpty(),
+            onDismiss = { showRelayDialog = false },
+            onFetched = { record ->
+                showRelayDialog = false
+                settingsCoroutineScope.launch {
+                    applyImportedSubtitleRecord(record)
+                    PlayerLearningSubtitleState.showPanelMessage(
+                        getString(Res.string.player_import_subtitle_success, record.fileName),
+                    )
+                }
+            },
+        )
     }
 
     if (showClearSubtitleCacheConfirmation) {
