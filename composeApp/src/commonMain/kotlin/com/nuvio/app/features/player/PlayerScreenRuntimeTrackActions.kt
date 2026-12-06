@@ -160,6 +160,16 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
 
     restorePersistedAudioPreference(preference)
 
+    // A subtitle selection the user already made this session (for example
+    // importing a subtitle, which auto-selects it) always wins over the
+    // preference stored by a previous session; the stored one must not
+    // stomp it when this restore happens to run late, after the tracks
+    // become available. (The audio preference above still applies.)
+    if (isUserExplicitSubtitleSelection) {
+        trackPreferenceRestoreApplied = true
+        return true
+    }
+
     when (preference.subtitleType) {
         PersistedSubtitleSelectionType.DISABLED -> {
             playerController?.selectSubtitleTrack(-1)
