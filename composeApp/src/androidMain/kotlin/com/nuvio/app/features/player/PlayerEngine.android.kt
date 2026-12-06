@@ -891,6 +891,7 @@ private fun ExoPlayerSurface(
                                 headers = sanitizedSourceHeaders,
                                 selectedTrackNumber = targetTrackNumber,
                                 targetTrackNumber = null,
+                                normalizeSelectedTrack = false,
                                 targetLanguage = null,
                                 currentPositionMs = { exoPlayer.currentPosition },
                                 onPartialCues = { partialCues, _ ->
@@ -958,28 +959,12 @@ private fun ExoPlayerSurface(
                             }
                         }
                         check(parsed.isNotEmpty()) { "No cues parsed from manual merge target" }
-                        // The same whole-track Traditional decision the
-                        // embedded target intake applies, so a Traditional
-                        // Chinese file is displayed converted to Simplified.
-                        val decision = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                            samples = parsed.map { it.text },
-                            trackLanguage = request.language,
-                            trackLabel = request.label,
-                        )
-                        parsed = when (decision) {
-                            true -> parsed.map { cue ->
-                                cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
-                            }
-                            false -> parsed
-                            null -> parsed.map { cue ->
-                                cue.copy(
-                                    text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
-                                        text = cue.text,
-                                        trackLanguage = request.language,
-                                        trackLabel = request.label,
-                                    ),
-                                )
-                            }
+                        // Chinese is converted to Simplified unconditionally,
+                        // like every other Chinese intake (Simplified input
+                        // passes through unchanged); other languages and
+                        // Japanese kana text are left untouched.
+                        parsed = parsed.map { cue ->
+                            cue.copy(text = OpenCcSubtitleTextConverter.convertChineseText(cue.text))
                         }
                         // Align first, pair second, same as the embedded
                         // target path: retime onto the source timeline with
@@ -1377,7 +1362,6 @@ private fun ExoPlayerSurface(
                         selectedTrackNumber = selectedTrackNumber,
                         targetTrackNumber = targetTrackNumber,
                         targetLanguage = languagePair.second,
-                        externalTraditionalDecision = { PlayerEmbeddedSubtitleCapture.lockedTargetTraditionalDecision() },
                         currentPositionMs = { exoPlayer.currentPosition },
                         onPartialCues = { partialCues, isPlaybackPriority ->
                             if (
@@ -1522,7 +1506,13 @@ private fun ExoPlayerSurface(
                     subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA)
                 }
             },
-            onLearningCues = { cues ->
+            onLearningCues = { rawCues ->
+                // Normalize before the cache restore so cue identity matches
+                // what translation later sees: Chinese converted to
+                // Simplified, bilingual lines reordered English-first.
+                val cues = rawCues.map { cue ->
+                    cue.copy(text = OpenCcSubtitleTextConverter.normalizeSourceCueText(cue.text))
+                }
                 val selectedUrl = sidecarControllerRef?.activeSidecarSubtitleKey
                 val selectionGeneration = sidecarLearningSelectionGeneration
                 val selectedSourceLanguage = sidecarLearningSourceLanguage
@@ -2298,7 +2288,7 @@ private fun ExoPlayerSurface(
                                     LearningSubtitleCue(
                                         startTimeMs = cue.startTimeMs,
                                         endTimeMs = cue.endTimeMs,
-                                        text = cue.text,
+                                        text = OpenCcSubtitleTextConverter.normalizeSourceCueText(cue.text),
                                     )
                                 }
                             }
@@ -3179,7 +3169,11 @@ private class NuvioLibmpvView(
                 }
                 val parsed = withContext(Dispatchers.Default) {
                     PlayerSubtitleCueParser.parse(rawText, url).map { cue ->
-                        LearningSubtitleCue(cue.startTimeMs, cue.endTimeMs, cue.text)
+                        LearningSubtitleCue(
+                            cue.startTimeMs,
+                            cue.endTimeMs,
+                            OpenCcSubtitleTextConverter.normalizeSourceCueText(cue.text),
+                        )
                     }
                 }
                 if (learningSubtitleGeneration == generation && learningSubtitleSelectionUrl == url) {

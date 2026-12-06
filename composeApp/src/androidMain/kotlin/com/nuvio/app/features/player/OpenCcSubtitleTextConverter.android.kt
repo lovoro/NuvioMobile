@@ -3,26 +3,19 @@ package com.nuvio.app.features.player
 import com.github.houbb.opencc4j.util.ZhConverterUtil
 
 /**
- * Converts only the embedded target-language subtitle track to Simplified Chinese.
- * Simplified tracks pass through untouched; only a Traditional target track is converted.
+ * Simplified-Chinese normalization for learning subtitles: every Chinese
+ * subtitle text is converted unconditionally instead of judging per track
+ * whether it is Traditional. Simplified text passes through unchanged (its
+ * characters are not conversion keys), so converting everything removes
+ * the whole-track decision entirely — and with it the cases where two
+ * pipelines decided differently and the displayed script flipped between
+ * Simplified and Traditional mid-episode.
  *
- * Whether a track is Traditional is a whole-track property, so callers that
- * accumulate cues should decide once per track with [resolveTraditionalTrack]
- * (metadata first, then a character-evidence vote over many cues) instead of
- * judging every cue in isolation: the per-cue fallback in [isTraditionalTrack]
- * misses Traditional cues that happen to contain no Traditional-only
- * character, which left some merged cues unconverted.
+ * Conversion is content-guarded: text without Han characters is returned
+ * untouched, and text containing Japanese kana is left alone so a
+ * Japanese track that also uses kanji is never rewritten.
  */
 internal object OpenCcSubtitleTextConverter {
-    // Characters that only occur in Traditional text (their Simplified forms
-    // are different codepoints), and the mirror set that only occurs in
-    // Simplified text. Used as voting evidence for whole-track decisions.
-    private val TRADITIONAL_ONLY: Set<Char> =
-        ("體臺灣國門後發現為這麼裏與說話時間來對於還從進開關學習點線電視網絡廣東萬歲書車馬風雲龍愛歡樂醫藥頭髮" +
-            "個們會將樣過實當讓長應邊鄉縣區黨員軍師場報紙條華術義辦處聲這裡歷鐘麼").toSet()
-    private val SIMPLIFIED_ONLY: Set<Char> =
-        ("体台湾国门后发现为这么里与说话时间来对于还从进开关学习点线电视网络广东万岁书车马风云龙爱欢乐医药头发" +
-            "个们会将样过实当让长应边乡县区党员军师场报纸条华术义办处声这里历钟么").toSet()
 
     /** Unconditional Traditional -> Simplified conversion; safe on already-Simplified text. */
     fun toSimplified(text: String): String {
@@ -30,62 +23,54 @@ internal object OpenCcSubtitleTextConverter {
         return runCatching { ZhConverterUtil.toSimple(text) }.getOrElse { text }
     }
 
-    fun toSimplifiedIfTraditional(
-        text: String,
-        trackLanguage: String?,
-        trackLabel: String?,
-    ): String {
-        if (text.isBlank() || !containsChinese(text)) return text
-        if (!isTraditionalTrack(text, trackLanguage, trackLabel)) return text
+    /**
+     * Converts the Chinese in [text] to Simplified, leaving other scripts
+     * (English, Arabic, ...) and Japanese kana text untouched.
+     */
+    fun convertChineseText(text: String): String {
+        if (text.isBlank() || !containsHan(text) || containsKana(text)) return text
         return toSimplified(text)
     }
 
-    /** Prefer explicit script/region metadata, then use Traditional-specific characters if metadata is generic. */
-    fun isTraditionalTrack(text: String, trackLanguage: String?, trackLabel: String?): Boolean {
-        metadataDecision(trackLanguage, trackLabel)?.let { return it }
-        return text.any { it in TRADITIONAL_ONLY }
-    }
-
     /**
-     * Decides once for a whole track. Returns null while the samples carry no
-     * script evidence either way, so callers can keep sampling instead of
-     * locking in a guess.
+     * Normalizes a source subtitle cue for the learning panel: Chinese is
+     * converted to Simplified, and a bilingual cue that puts a Chinese
+     * line above the English line is reordered so the English (source)
+     * line comes first and the Chinese line below it — the layout the
+     * panel uses everywhere else (source line on top, translation below).
      */
-    fun resolveTraditionalTrack(
-        samples: List<String>,
-        trackLanguage: String?,
-        trackLabel: String?,
-    ): Boolean? {
-        metadataDecision(trackLanguage, trackLabel)?.let { return it }
-        var traditionalCount = 0
-        var simplifiedCount = 0
-        samples.forEach { sample ->
-            sample.forEach { char ->
-                if (char in TRADITIONAL_ONLY) traditionalCount++
-                else if (char in SIMPLIFIED_ONLY) simplifiedCount++
+    fun normalizeSourceCueText(text: String): String =
+        reorderBilingualCueLines(convertChineseText(text))
+
+    private fun reorderBilingualCueLines(text: String): String {
+        if (!text.contains('\n')) return text
+        val latinLines = mutableListOf<String>()
+        val hanLines = mutableListOf<String>()
+        val otherLines = mutableListOf<String>()
+        var firstHanIndex = -1
+        var firstLatinIndex = -1
+        text.split('\n').forEachIndexed { index, line ->
+            when {
+                containsHan(line) -> {
+                    hanLines += line
+                    if (firstHanIndex < 0) firstHanIndex = index
+                }
+                line.any { it in 'A'..'Z' || it in 'a'..'z' } -> {
+                    latinLines += line
+                    if (firstLatinIndex < 0) firstLatinIndex = index
+                }
+                else -> otherLines += line
             }
         }
-        if (traditionalCount == 0 && simplifiedCount == 0) return null
-        if (traditionalCount == simplifiedCount) return null
-        return traditionalCount > simplifiedCount
+        // Only a genuinely bilingual cue with Chinese above English moves.
+        if (hanLines.isEmpty() || latinLines.isEmpty()) return text
+        if (firstLatinIndex in 0 until firstHanIndex) return text
+        return (latinLines + hanLines + otherLines).joinToString("\n")
     }
 
-    /** Explicit script/region metadata verdict, or null when metadata is generic or absent. */
-    private fun metadataDecision(trackLanguage: String?, trackLabel: String?): Boolean? {
-        val metadata = listOfNotNull(trackLanguage, trackLabel)
-            .joinToString(" ").trim().lowercase().replace('_', '-')
-        if (metadata.isEmpty()) return null
-        val explicitTraditional =
-            Regex("""(^|[^a-z])(hant|tw|hk|mo|traditional)([^a-z]|$)""").containsMatchIn(metadata) ||
-            listOf("繁體", "繁体", "台灣", "台湾", "香港", "澳門", "澳门", "臺灣", "正體")
-                .any(metadata::contains)
-        if (explicitTraditional) return true
-        if (Regex("""(^|[^a-z])(hans|cn|sg|simplified)([^a-z]|$)""").containsMatchIn(metadata) ||
-            listOf("简体", "簡體", "中国大陆", "新加坡").any(metadata::contains)
-        ) return false
-        return null
-    }
-
-    private fun containsChinese(text: String): Boolean =
+    private fun containsHan(text: String): Boolean =
         text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+
+    private fun containsKana(text: String): Boolean =
+        text.any { it.code in 0x3040..0x30FF || it.code in 0x31F0..0x31FF }
 }

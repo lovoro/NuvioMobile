@@ -99,20 +99,11 @@ internal object PlayerEmbeddedSubtitleCapture {
             }
         }
     }
-    private val conversionDecisionLogged = ConcurrentHashMap.newKeySet<String>()
     private val activeLiveSourceCues = LinkedHashMap<String, LearningSubtitleCue>()
     @Volatile private var activeSourceIdentity: String = ""
     @Volatile private var selectionGeneration: Long = 0L
     @Volatile private var selectedTrackKey: String? = null
     @Volatile private var targetTrackKey: String? = null
-    // Language family of a target track that has been judged Traditional in
-    // this session. Later target tracks of the same family (the next episode
-    // of a series, typically) start from that verdict instead of re-sampling
-    // from zero, so their first cues convert immediately. Only a Traditional
-    // verdict is carried: Simplified conversion applied to a genuinely
-    // Simplified track is a no-op, while carrying a Simplified verdict could
-    // wrongly suppress conversion for a whole Traditional track.
-    @Volatile private var traditionalLockedLanguageFamily: String? = null
     @Volatile private var configuredTargetLanguage: String = ""
     @Volatile private var playbackPositionMsProvider: (() -> Long)? = null
     private const val PLAYBACK_POSITION_REFRESH_INTERVAL_MS = 100L
@@ -128,11 +119,6 @@ internal object PlayerEmbeddedSubtitleCapture {
         var parserCapturedCueCount: Int = 0,
         // Keys written by TextOutput fallback, retired when timed parser capture takes over.
         val fallbackCueKeys: MutableSet<String> = linkedSetOf(),
-        // Whole-track Traditional/Simplified decision for the target track:
-        // sampled from raw cue texts, locked once enough evidence has arrived.
-        var traditionalDecision: Boolean? = null,
-        val scriptSampleTexts: MutableList<String> = mutableListOf(),
-        var scriptSampleHanChars: Int = 0,
     )
 
     fun configureSource(sourceIdentity: String) {
@@ -152,7 +138,6 @@ internal object PlayerEmbeddedSubtitleCapture {
         parserSampleLogged.clear()
         cueCaptureLogged.clear()
         timingDiagnosticCounts.clear()
-        conversionDecisionLogged.clear()
         activeLiveSourceCues.clear()
     }
 
@@ -172,7 +157,6 @@ internal object PlayerEmbeddedSubtitleCapture {
         parserEntryLogged.clear()
         parserSampleLogged.clear()
         cueCaptureLogged.clear()
-        conversionDecisionLogged.clear()
         activeLiveSourceCues.clear()
     }
 
@@ -293,32 +277,6 @@ internal object PlayerEmbeddedSubtitleCapture {
             }
         }
         if (sourceSnapshot.isNotEmpty()) scheduleSnapshot()
-    }
-
-    /**
-     * The whole-track Traditional decision live capture has locked for the
-     * registered target track, if any. The Matroska prefetcher consults this
-     * before voting on its own samples: live capture starts earlier and sees
-     * the player's track metadata, so its decision is the shared one — the
-     * two pipelines deciding independently could disagree, and the extraction
-     * result replacing the live list then flipped displayed translations
-     * between Simplified and Traditional.
-     */
-    fun lockedTargetTraditionalDecision(): Boolean? {
-        val key = targetTrackKey ?: return null
-        val entry = tracks[key] ?: return null
-        return synchronized(entry.lock) { entry.traditionalDecision }
-    }
-
-    /** Coarse language family for the Traditional carry-over match. */
-    private fun languageFamily(language: String?): String? {
-        val normalized = language?.trim()?.lowercase()?.replace('_', '-') ?: return null
-        if (normalized.isEmpty()) return null
-        val base = normalized.substringBefore('-')
-        return when (base) {
-            "zh", "chi", "zho", "cmn", "yue", "chinese" -> "zh"
-            else -> base
-        }
     }
 
     /**
@@ -474,7 +432,9 @@ internal object PlayerEmbeddedSubtitleCapture {
         if (!PlayerSettingsRepository.uiState.value.learningDataActive) return
         val key = selectedTrackKey ?: return
         val timeMs = positionMs.coerceAtLeast(0L)
-        val visibleTexts = texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val visibleTexts = texts
+            .map { OpenCcSubtitleTextConverter.normalizeSourceCueText(it.trim()) }
+            .filter { it.isNotEmpty() }.distinct()
         val entry = tracks[key] ?: return
         val changed = synchronized(entry.lock) {
             // Once timed parser cues arrive, do not mix estimated TextOutput times into this track.
@@ -612,79 +572,18 @@ internal object PlayerEmbeddedSubtitleCapture {
             )
         }
         val cueAdded = synchronized(entry.lock) {
-            val cuesToStore = if (isTargetTrack) {
-                // Series carry-over: adopt this session's earlier Traditional
-                // verdict for the same language family unless this track's own
-                // metadata decides the script itself (an explicit Simplified
-                // label still wins; a Traditional one converts anyway).
-                if (entry.traditionalDecision == null &&
-                    traditionalLockedLanguageFamily != null &&
-                    traditionalLockedLanguageFamily == languageFamily(entry.language) &&
-                    OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                        samples = emptyList(),
-                        trackLanguage = entry.language,
-                        trackLabel = entry.label,
-                    ) == null
-                ) {
-                    entry.traditionalDecision = true
+            // Chinese text is converted to Simplified unconditionally
+            // (Simplified input passes through unchanged), and source cues
+            // additionally get bilingual line reordering. No per-track
+            // Traditional decision is made anywhere anymore.
+            val cuesToStore = when {
+                isTargetTrack -> capturedCues.map { cue ->
+                    cue.copy(text = OpenCcSubtitleTextConverter.convertChineseText(cue.text))
                 }
-                // Judge the script once for the whole track instead of per cue:
-                // per-cue detection missed Traditional cues containing no
-                // Traditional-only character, leaving them unconverted.
-                capturedCues.forEach { cue ->
-                    entry.scriptSampleTexts += cue.text
-                    entry.scriptSampleHanChars += cue.text.count { char ->
-                        Character.UnicodeScript.of(char.code) == Character.UnicodeScript.HAN
-                    }
+                isSourceTrack -> capturedCues.map { cue ->
+                    cue.copy(text = OpenCcSubtitleTextConverter.normalizeSourceCueText(cue.text))
                 }
-                if (entry.traditionalDecision == null &&
-                    (entry.scriptSampleTexts.size >= 8 || entry.scriptSampleHanChars >= 120 ||
-                        entry.scriptSampleTexts.size >= 40)
-                ) {
-                    entry.traditionalDecision = OpenCcSubtitleTextConverter.resolveTraditionalTrack(
-                        samples = entry.scriptSampleTexts,
-                        trackLanguage = entry.language,
-                        trackLabel = entry.label,
-                    )
-                    if (entry.traditionalDecision == true) {
-                        traditionalLockedLanguageFamily = languageFamily(entry.language)
-                        // Convert cues stored before the decision was locked.
-                        val rebuilt = LinkedHashMap<String, LearningSubtitleCue>()
-                        entry.cues.values.forEach { stored ->
-                            val converted = stored.copy(
-                                text = OpenCcSubtitleTextConverter.toSimplified(stored.text),
-                            )
-                            rebuilt["${converted.startTimeMs}|${converted.endTimeMs}|${converted.text}"] = converted
-                        }
-                        entry.cues.clear()
-                        entry.cues.putAll(rebuilt)
-                    }
-                    if (conversionDecisionLogged.add(key)) {
-                        Log.i(
-                            TAG,
-                            "target subtitle script: language=${entry.language} label=${entry.label} " +
-                                "traditionalDecision=${entry.traditionalDecision} " +
-                                "samples=${entry.scriptSampleTexts.size}",
-                        )
-                    }
-                }
-                when (entry.traditionalDecision) {
-                    true -> capturedCues.map { cue ->
-                        cue.copy(text = OpenCcSubtitleTextConverter.toSimplified(cue.text))
-                    }
-                    false -> capturedCues
-                    null -> capturedCues.map { cue ->
-                        cue.copy(
-                            text = OpenCcSubtitleTextConverter.toSimplifiedIfTraditional(
-                                text = cue.text,
-                                trackLanguage = entry.language,
-                                trackLabel = entry.label,
-                            ),
-                        )
-                    }
-                }
-            } else {
-                capturedCues
+                else -> capturedCues
             }
             val firstParserBatch = isSourceTrack && entry.parserCapturedCueCount == 0
             if (isSourceTrack) {
