@@ -1,6 +1,8 @@
 package com.nuvio.app.features.addons
 
 import android.content.Context
+import com.nuvio.app.features.player.isLocalSubtitleUri
+import com.nuvio.app.features.player.readLocalSubtitleText
 import android.content.SharedPreferences
 import com.nuvio.app.core.diagnostics.SentryNetworkBreadcrumbInterceptor
 import com.nuvio.app.core.network.API_RESPONSE_MAX_BYTES
@@ -239,10 +241,8 @@ actual suspend fun httpGetTextWithHeaders(
 ): String {
     // Local subtitle files (imported by the user, or file/content URIs a
     // stream itself carries) are read from disk instead of the network.
-    if (com.nuvio.app.features.player.isLocalSubtitleUri(url)) {
-        return withContext(Dispatchers.IO) {
-            com.nuvio.app.features.player.readLocalSubtitleText(url)
-        }
+    if (url.isLocalSubtitleUri()) {
+        return withContext(Dispatchers.IO) { readLocalSubtitleText(url) }
     }
     return executeTextRequest(
         method = "GET",
