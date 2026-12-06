@@ -23,22 +23,30 @@ internal val PlayerScreenRuntime.addonSubtitleFetchKey: String?
         videoId = activeVideoId,
     )
 
+/** Addon subtitles plus the subtitles the user imported for this video. */
+internal val PlayerScreenRuntime.allAddonSubtitles: List<AddonSubtitle>
+    get() = if (importedAddonSubtitles.isEmpty()) {
+        addonSubtitles
+    } else {
+        addonSubtitles + importedAddonSubtitles
+    }
+
 internal val PlayerScreenRuntime.visibleAddonSubtitles: List<AddonSubtitle>
     get() {
         val filtered = filterAddonSubtitlesForSettings(
-            subtitles = addonSubtitles,
+            subtitles = allAddonSubtitles,
             settings = playerSettingsUiState,
         )
         val selectedId = selectedAddonSubtitleId ?: return filtered
         if (filtered.any { it.matchesSelection(selectedId) }) return filtered
-        val selectedSub = addonSubtitles.findSelectedAddon(selectedId) ?: return filtered
+        val selectedSub = allAddonSubtitles.findSelectedAddon(selectedId) ?: return filtered
         return listOf(selectedSub) + filtered
     }
 
 internal val PlayerScreenRuntime.selectedAddonSubtitle: AddonSubtitle?
     get() {
         val selectedId = selectedAddonSubtitleId ?: return null
-        return addonSubtitles.findSelectedAddon(selectedId)
+        return allAddonSubtitles.findSelectedAddon(selectedId)
             ?: visibleAddonSubtitles.findSelectedAddon(selectedId)
     }
 

@@ -1475,6 +1475,11 @@
     <string name="source_tmdb">TMDB</string>
     <string name="source_trakt">Trakt</string>
     <string name="source_mal">MyAnimeList</string>
+    <string name="player_import_subtitle">Import subtitle</string>
+    <string name="player_export_subtitle">Export subtitle</string>
+    <string name="player_imported_subtitle_source">Local import</string>
+    <string name="player_import_subtitle_success">Subtitle imported: %1$s</string>
+    <string name="player_import_subtitle_failed">Import failed: the selected file is not a valid subtitle</string>
     <string name="player_subtitle_tag_simplified">Simplified</string>
     <string name="player_subtitle_tag_traditional">Traditional</string>
     <string name="player_subtitle_tag_bilingual">Bilingual</string>

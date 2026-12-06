@@ -236,12 +236,20 @@ actual suspend fun httpPostJson(url: String, body: String): String =
 actual suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
-): String =
-    executeTextRequest(
+): String {
+    // Local subtitle files (imported by the user, or file/content URIs a
+    // stream itself carries) are read from disk instead of the network.
+    if (com.nuvio.app.features.player.isLocalSubtitleUri(url)) {
+        return withContext(Dispatchers.IO) {
+            com.nuvio.app.features.player.readLocalSubtitleText(url)
+        }
+    }
+    return executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json") + headers,
     )
+}
 
 actual suspend fun httpPostJsonWithHeaders(
     url: String,

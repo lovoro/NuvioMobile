@@ -26,11 +26,17 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -134,6 +140,7 @@ internal fun PlayerControlActions(
     expandAllActions: Boolean = false,
     onSubtitleAutomationSettingsClick: (() -> Unit)? = null,
     onDownloadSubtitleClick: (() -> Unit)? = null,
+    onImportSubtitleClick: (() -> Unit)? = null,
 ) {
     val actions = playerControlActions(
         playbackSnapshot = playbackSnapshot,
@@ -155,6 +162,7 @@ internal fun PlayerControlActions(
     // Keep the action row anchored at its first action. All remaining actions
     // stay in the horizontal scroll area and can be reached by swiping.
     val scrollState = rememberScrollState()
+    var importExportMenuOpen by remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = PlayerTimelineContentInset),
@@ -190,7 +198,41 @@ internal fun PlayerControlActions(
                         tint = iconTint,
                     )
                 }
-                if (onDownloadSubtitleClick != null) {
+                if (onDownloadSubtitleClick != null && onImportSubtitleClick != null) {
+                    Box {
+                        PlayerAction(
+                            description = "导入/导出字幕",
+                            icon = Icons.Rounded.SwapVert,
+                            onClick = {
+                                onInteraction()
+                                importExportMenuOpen = true
+                            },
+                            iconSize = 22.dp,
+                            tint = iconTint,
+                        )
+                        DropdownMenu(
+                            expanded = importExportMenuOpen,
+                            onDismissRequest = { importExportMenuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(Res.string.player_import_subtitle)) },
+                                onClick = {
+                                    importExportMenuOpen = false
+                                    onInteraction()
+                                    onImportSubtitleClick()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(Res.string.player_export_subtitle)) },
+                                onClick = {
+                                    importExportMenuOpen = false
+                                    onInteraction()
+                                    onDownloadSubtitleClick()
+                                },
+                            )
+                        }
+                    }
+                } else if (onDownloadSubtitleClick != null) {
                     PlayerAction(
                         description = "下载字幕",
                         icon = Icons.Rounded.Download,

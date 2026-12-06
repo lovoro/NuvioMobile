@@ -118,6 +118,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -137,6 +138,24 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     var learningSeekRequestId by remember { mutableStateOf(0L) }
     var learningSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     val settingsCoroutineScope = rememberCoroutineScope()
+    val importSubtitleLauncher = rememberImportedSubtitlePickerLauncher { result ->
+        result.onSuccess { record ->
+            settingsCoroutineScope.launch {
+                val entry = record.toAddonSubtitle()
+                importedAddonSubtitles =
+                    (importedAddonSubtitles + entry).distinctBy { it.id }
+                PlayerLearningSubtitleState.showPanelMessage(
+                    getString(Res.string.player_import_subtitle_success, record.fileName),
+                )
+            }
+        }.onFailure {
+            settingsCoroutineScope.launch {
+                PlayerLearningSubtitleState.showPanelMessage(
+                    getString(Res.string.player_import_subtitle_failed),
+                )
+            }
+        }
+    }
     val isInPip = rememberIsInPictureInPicture()
     val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
     val smoothLearningPositionMs = rememberSmoothLearningPositionMs(
@@ -539,6 +558,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         showResizeModeAction = false,
                         expandAllActions = true,
                         onSubtitleAutomationSettingsClick = { showSubtitleAutomationSettingsDialog = true },
+                        onImportSubtitleClick = {
+                            importSubtitleLauncher(
+                                activeVideoId?.takeIf { it.isNotBlank() }
+                                    ?: activeSourceUrl.orEmpty(),
+                            )
+                        },
                         onDownloadSubtitleClick = {
                             val srt = buildLearningSubtitleSrt(PlayerLearningSubtitleState.cues)
                             if (srt.isNotBlank()) {

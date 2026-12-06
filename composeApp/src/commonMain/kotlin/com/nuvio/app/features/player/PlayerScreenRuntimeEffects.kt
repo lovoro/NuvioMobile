@@ -336,6 +336,17 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         fetchAddonSubtitlesForActiveItem()
     }
 
+    // Subtitles the user imported from storage for this video join its
+    // subtitle list alongside the addon-provided ones.
+    LaunchedEffect(activeVideoId, activeSourceUrl) {
+        val videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl
+        importedAddonSubtitles = if (videoKey.isNullOrBlank()) {
+            emptyList()
+        } else {
+            loadImportedSubtitleRecords(videoKey).map { it.toAddonSubtitle() }
+        }
+    }
+
     LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, preferredAudioLanguageTargets) {
         if (playerControllerSourceUrl == activeSourceUrl) {
             applyPreferredAudioTrack(preferredAudioLanguageTargets)

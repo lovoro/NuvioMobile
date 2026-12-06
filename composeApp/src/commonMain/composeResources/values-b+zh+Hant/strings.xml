@@ -1451,6 +1451,11 @@
     <string name="source_tmdb">TMDB</string>
     <string name="source_trakt">Trakt</string>
     <string name="source_mal">MyAnimeList</string>
+    <string name="player_import_subtitle">導入字幕</string>
+    <string name="player_export_subtitle">導出字幕</string>
+    <string name="player_imported_subtitle_source">本地導入</string>
+    <string name="player_import_subtitle_success">已導入字幕：%1$s</string>
+    <string name="player_import_subtitle_failed">導入失敗：所選檔案不是有效的字幕檔案</string>
     <string name="player_subtitle_tag_simplified">簡體</string>
     <string name="player_subtitle_tag_traditional">繁體</string>
     <string name="player_subtitle_tag_bilingual">雙語</string>
