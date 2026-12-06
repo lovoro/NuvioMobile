@@ -687,12 +687,17 @@ internal object DoubleSubtitlesLocalTranslator {
         }
 
         var upgradedLegacyEntries = false
-        // Build one text index for legacy timing-tolerance matches. Each text bucket is
+        // Build one text index for timing-tolerance matches. Each text bucket is
         // sorted by start time, so a cue probes only the nearby timing window instead of
-        // scanning every cached subtitle for every current cue.
+        // scanning every cached subtitle for every current cue. The windows are wide
+        // because live-capture timings are estimates: a cue captured from the text
+        // output carries the moment it was seen (and a placeholder end while active),
+        // which shifts by seconds between sessions, while parser/extraction timings
+        // are exact. Matching stays safe at this width because the text must match
+        // first, the nearest start wins, and each cache entry is consumed once.
         val fallbackIndex = cache.entries.asSequence()
             .filter { it.value.originalText.isNotBlank() }
-            .groupBy({ it.value.originalText }, { it.key to it.value })
+            .groupBy({ restoreTextKey(it.value.originalText) }, { it.key to it.value })
             .mapValues { (_, entries) -> entries.sortedBy { it.second.startTimeMs } }
         val usedCacheIds = mutableSetOf<String>()
         var timingFallbackMatches = 0
@@ -700,11 +705,11 @@ internal object DoubleSubtitlesLocalTranslator {
             if (!cue.translationText.isNullOrBlank()) return@mapIndexed cue
             val exactId = cueIds[index]
             val exact = cache[exactId]?.let { exactId to it }
-            val matched = exact ?: fallbackIndex[cue.text]
+            val matched = exact ?: fallbackIndex[restoreTextKey(cue.text)]
                 ?.let { entries ->
                     var low = 0
                     var high = entries.size
-                    val earliestStart = cue.startTimeMs - 1_500L
+                    val earliestStart = cue.startTimeMs - 4_000L
                     while (low < high) {
                         val middle = (low + high) ushr 1
                         if (entries[middle].second.startTimeMs < earliestStart) low = middle + 1
@@ -716,9 +721,9 @@ internal object DoubleSubtitlesLocalTranslator {
                     while (index < entries.size) {
                         val entry = entries[index++]
                         val value = entry.second
-                        if (value.startTimeMs > cue.startTimeMs + 1_500L) break
+                        if (value.startTimeMs > cue.startTimeMs + 4_000L) break
                         if (entry.first in usedCacheIds ||
-                            kotlin.math.abs(value.endTimeMs - cue.endTimeMs) > 3_000L
+                            kotlin.math.abs(value.endTimeMs - cue.endTimeMs) > 8_000L
                         ) continue
                         val score = kotlin.math.abs(value.startTimeMs - cue.startTimeMs) * 2L +
                             kotlin.math.abs(value.endTimeMs - cue.endTimeMs)
@@ -735,7 +740,7 @@ internal object DoubleSubtitlesLocalTranslator {
             cue.copy(translationText = cached.translatedText)
         }
         if (timingFallbackMatches > 0) {
-            Log.i(TAG, "Cache restore timing fallback: matched=$timingFallbackMatches toleranceStartMs=1500 toleranceEndMs=3000")
+            Log.i(TAG, "Cache restore timing fallback: matched=$timingFallbackMatches toleranceStartMs=4000 toleranceEndMs=8000")
         }
         if (upgradedLegacyEntries) {
             val upgraded = cache.toMutableMap()
@@ -926,6 +931,9 @@ internal object DoubleSubtitlesLocalTranslator {
     }
 
     private fun cueIdentity(cue: LearningSubtitleCue): String = sha256("${cue.startTimeMs}|${cue.endTimeMs}|${cue.text}")
+
+    /** Key for the cache-restore timing fallback: whitespace-insensitive text identity. */
+    private fun restoreTextKey(text: String): String = text.trim().replace(Regex("\\s+"), " ")
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { byte -> "%02x".format(byte) }
 }
