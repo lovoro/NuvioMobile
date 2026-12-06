@@ -1451,6 +1451,10 @@
     <string name="source_tmdb">TMDB</string>
     <string name="source_trakt">Trakt</string>
     <string name="source_mal">MyAnimeList</string>
+    <string name="player_subtitle_tag_simplified">簡體</string>
+    <string name="player_subtitle_tag_traditional">繁體</string>
+    <string name="player_subtitle_tag_bilingual">雙語</string>
+    <string name="player_subtitle_tag_ai">AI</string>
     <string name="subtitle_language_unknown">未知</string>
     <string name="theme_amber">琥珀</string>
     <string name="theme_crimson">深紅</string>

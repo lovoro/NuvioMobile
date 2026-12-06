@@ -43,6 +43,13 @@ internal fun subtitleFormatBadgeForCodec(codec: String?): SubtitleFormatBadge? =
         else -> null
     }
 
+/** Script/variant tag an addon explicitly reports for a subtitle, when it does. */
+enum class AddonSubtitleLanguageTag {
+    Simplified,
+    Traditional,
+    Bilingual,
+}
+
 data class AddonSubtitle(
     val id: String,
     val url: String,
@@ -53,6 +60,12 @@ data class AddonSubtitle(
     val label: String? = null,
     val addonId: String? = null,
     val title: String? = null,
+    // Variant the addon's own metadata states (e.g. OpenSubtitles lang_code
+    // zh-cn/zh-tw/ze, or a zhe/zht/zhs lang). Null when the addon does not
+    // say — the picker then shows no tag rather than guessing.
+    val languageTag: AddonSubtitleLanguageTag? = null,
+    // True only when the addon explicitly marks the subtitle AI-translated.
+    val aiTranslated: Boolean = false,
 )
 
 const val SUBTITLE_DELAY_MIN_MS = -60_000

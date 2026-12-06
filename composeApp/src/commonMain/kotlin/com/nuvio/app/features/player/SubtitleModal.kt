@@ -60,6 +60,10 @@ import nuvio.composeapp.generated.resources.compose_player_languages
 import nuvio.composeapp.generated.resources.compose_player_none
 import nuvio.composeapp.generated.resources.compose_player_style
 import nuvio.composeapp.generated.resources.compose_player_subtitles
+import nuvio.composeapp.generated.resources.player_subtitle_tag_ai
+import nuvio.composeapp.generated.resources.player_subtitle_tag_bilingual
+import nuvio.composeapp.generated.resources.player_subtitle_tag_simplified
+import nuvio.composeapp.generated.resources.player_subtitle_tag_traditional
 import nuvio.composeapp.generated.resources.settings_playback_option_forced
 import nuvio.composeapp.generated.resources.subtitle_language_unknown
 import org.jetbrains.compose.resources.stringResource
@@ -427,6 +431,8 @@ internal fun SubtitleOptionRow(
     val title: String
     val metadata: String?
     val formatBadge: SubtitleFormatBadge?
+    var languageTag: AddonSubtitleLanguageTag? = null
+    var aiTranslated = false
 
     when (option) {
         is SubtitleSelectionOption.BuiltIn -> {
@@ -449,6 +455,8 @@ internal fun SubtitleOptionRow(
             sourceLabel = option.subtitle.addonName ?: stringResource(Res.string.addon_title)
             title = option.subtitle.title ?: languageLabelForCode(option.subtitle.language)
             metadata = (option.subtitle.label ?: option.subtitle.display).takeIf { it.isNotBlank() && it != title }
+            languageTag = option.subtitle.languageTag
+            aiTranslated = option.subtitle.aiTranslated
         }
     }
 
@@ -491,8 +499,26 @@ internal fun SubtitleOptionRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                languageTag?.let { tag ->
+                    SubtitleFormatChip(
+                        label = stringResource(
+                            when (tag) {
+                                AddonSubtitleLanguageTag.Simplified -> Res.string.player_subtitle_tag_simplified
+                                AddonSubtitleLanguageTag.Traditional -> Res.string.player_subtitle_tag_traditional
+                                AddonSubtitleLanguageTag.Bilingual -> Res.string.player_subtitle_tag_bilingual
+                            },
+                        ),
+                        selected = selected,
+                    )
+                }
                 formatBadge?.let {
                     SubtitleFormatChip(label = it.label, selected = selected)
+                }
+                if (aiTranslated) {
+                    SubtitleFormatChip(
+                        label = stringResource(Res.string.player_subtitle_tag_ai),
+                        selected = selected,
+                    )
                 }
             }
             metadata?.let {

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.player_addon_subtitle_display_format
@@ -136,6 +137,22 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
         val url = obj.stringValue("url") ?: return@mapIndexedNotNull null
         val language = listOf("lang", "language", "languageCode", "locale", "label")
             .firstNotNullOfOrNull(obj::stringValue) ?: "unknown"
+        // Variant/AI tags come only from fields the addon explicitly sends:
+        // OpenSubtitles-style lang_code (zh-cn/zh-tw/ze) or an unambiguous
+        // lang (zhe/zht/zhs / a "Chinese bilingual" name), plus the
+        // ai_translated flag. Anything else stays untagged.
+        val langCode = obj.stringValue("lang_code")?.lowercase()
+        val rawLanguage = language.trim().lowercase()
+        val languageTag = when {
+            langCode == "ze" || rawLanguage == "zhe" || rawLanguage.contains("bilingual") ->
+                AddonSubtitleLanguageTag.Bilingual
+            langCode == "zh-tw" || rawLanguage == "zht" ->
+                AddonSubtitleLanguageTag.Traditional
+            langCode == "zh-cn" || rawLanguage == "zhs" ->
+                AddonSubtitleLanguageTag.Simplified
+            else -> null
+        }
+        val aiTranslated = obj["ai_translated"]?.jsonPrimitive?.booleanOrNull == true
         val addonProvidedId = obj.stringValue("id")
         AddonSubtitle(
             id = addonProvidedId ?: "${request.addonId}_$index",
@@ -150,6 +167,8 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
             label = addonProvidedId?.takeIf { it != language && it != url },
             addonId = request.addonId,
             title = obj.stringValue("label"),
+            languageTag = languageTag,
+            aiTranslated = aiTranslated,
         )
     }
 }
