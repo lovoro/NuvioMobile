@@ -239,7 +239,7 @@ internal fun decodeSubtitleBytes(bytes: ByteArray): String {
             .toString()
     }.getOrNull()
     if (utf8 != null) return utf8.trimStart('\uFEFF')
-    return runCatching { String(bytes, charset("GBK")) }
+    return runCatching { String(bytes, java.nio.charset.Charset.forName("GBK")) }
         .getOrDefault(String(bytes, Charsets.UTF_8))
         .trimStart('\uFEFF')
 }
