@@ -144,6 +144,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 val entry = record.toAddonSubtitle()
                 importedAddonSubtitles =
                     (importedAddonSubtitles + entry).distinctBy { it.id }
+                selectAddonSubtitle(entry)
                 PlayerLearningSubtitleState.showPanelMessage(
                     getString(Res.string.player_import_subtitle_success, record.fileName),
                 )

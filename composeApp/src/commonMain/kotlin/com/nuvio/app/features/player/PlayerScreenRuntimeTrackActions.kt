@@ -109,6 +109,27 @@ internal fun PlayerScreenRuntime.persistInternalSubtitlePreference(track: Subtit
     }
 }
 
+/**
+ * Selects an addon subtitle exactly as if the user had tapped it in the
+ * subtitle picker: marks it current, persists the preference, and attaches
+ * it (through the AutoSync entry point). Used by the subtitle import flow so
+ * a freshly imported subtitle loads immediately instead of waiting for a
+ * manual pick.
+ */
+internal fun PlayerScreenRuntime.selectAddonSubtitle(addon: AddonSubtitle) {
+    isUserExplicitSubtitleSelection = true
+    selectedAddonSubtitleId = addon.selectionKey
+    selectedSubtitleIndex = -1
+    useCustomSubtitles = true
+    preferredSubtitleSelectionApplied = true
+    persistAddonSubtitlePreference(addon)
+    if (playerSettingsUiState.learningDataActive) {
+        PlayerLearningSubtitleState.beginLoading(addon.display)
+    }
+    attachSelectedAddonSubtitleWithAutoSync(addon.url)
+    if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
+}
+
 internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonSubtitle) {
     updateTrackPreference { current ->
         current.copy(

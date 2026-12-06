@@ -12,6 +12,7 @@ import com.nuvio.app.features.player.PlayerSubtitleUtils
 import com.nuvio.app.features.player.SidecarSubtitleController
 import com.nuvio.app.features.player.addonSubtitleTrackId
 import com.nuvio.app.features.player.getAssHandlerCompat
+import com.nuvio.app.features.player.isLocalSubtitleUri
 import com.nuvio.tv.libass.media.AssHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -125,6 +126,9 @@ internal class AutoSyncPlayerCoordinator(
         AutoSyncPreferencesRepository.ensureLoaded()
         if (decideAutoSyncStart(AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) ==
             AutoSyncStartAction.ATTACH_ORIGINAL ||
+            // Local files (e.g. user-imported subtitles) have no network body
+            // for AutoSync to download; attach them directly instead.
+            url.isLocalSubtitleUri() ||
             !(sourceUrl.startsWith("https://", true) || sourceUrl.startsWith("http://", true))
         ) {
             fallbackAttach(url)
