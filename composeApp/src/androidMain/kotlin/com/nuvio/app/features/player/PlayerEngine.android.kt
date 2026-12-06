@@ -835,6 +835,9 @@ private fun ExoPlayerSurface(
         // publishing its target over the newer one, or the panel flip-flops
         // between the two targets as their batches arrive.
         val mergeGeneration = ++manualMergeRequestGeneration
+        coroutineScope.launch {
+            OpenCcSubtitleTextConverter.refreshSimplifiedConversionEnabled(context)
+        }
         if (request == null) {
             if (manualMergeCaptureTargetRegistered) {
                 manualMergeCaptureTargetRegistered = false
@@ -1127,6 +1130,7 @@ private fun ExoPlayerSurface(
         Log.d(TAG, "Starting embedded subtitle prefetch for track=$selectedTrackNumber")
         learningSubtitleLoadJob = coroutineScope.launch {
             val configuredPair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
+            OpenCcSubtitleTextConverter.updateSimplifiedConversionEnabled(configuredPair?.second)
             val sourceLanguageMatches = configuredPair != null &&
                 DoubleSubtitlesLocalTranslator.isSourceLanguageAllowed(context, format.language.orEmpty())
             val manualTranslationBlockMessage = when {
@@ -1578,6 +1582,9 @@ private fun ExoPlayerSurface(
                 } else {
                     val (selectedSubtitleLanguage, languageLookup) = findSubtitleLanguageForLearning(url)
                     sidecarLearningSourceLanguage = selectedSubtitleLanguage
+                    coroutineScope.launch {
+                        OpenCcSubtitleTextConverter.refreshSimplifiedConversionEnabled(context)
+                    }
                     PlayerLearningSubtitleState.beginLoading()
                     PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
                     PlayerLearningSubtitleState.setManualTranslationAction { selectedCues, priorityPositionMs, onBatchTranslated ->
@@ -2276,6 +2283,9 @@ private fun ExoPlayerSurface(
                     }
                     PlayerLearningSubtitleState.setManualMergeAction { request ->
                         handleManualMergeRequest(request)
+                    }
+                    coroutineScope.launch {
+                        OpenCcSubtitleTextConverter.refreshSimplifiedConversionEnabled(context)
                     }
                     resolveManualMergeDefaultLanguage()
                     learningSubtitleLoadJob = coroutineScope.launch {
@@ -3132,6 +3142,9 @@ private class NuvioLibmpvView(
         learningSubtitleSelectionUrl = url
         PlayerLearningSubtitleState.beginLoading()
         PlayerLearningSubtitleState.updateManualTranslationEnabled(false)
+        scope.launch {
+            OpenCcSubtitleTextConverter.refreshSimplifiedConversionEnabled(context)
+        }
         val selectedSubtitleLanguage = currentExternalSubtitles.firstOrNull { it.url == url }?.language.orEmpty()
         scope.launch {
             val blockedMessage = DoubleSubtitlesLocalTranslator.manualTranslationBlockMessage(

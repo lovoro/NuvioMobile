@@ -1,11 +1,13 @@
 package com.nuvio.app.features.player
 
+import android.content.Context
 import com.github.houbb.opencc4j.util.ZhConverterUtil
 
 /**
  * Simplified-Chinese normalization for learning subtitles: every Chinese
- * subtitle text is converted unconditionally instead of judging per track
- * whether it is Traditional. Simplified text passes through unchanged (its
+ * subtitle text is converted without judging per track whether it is
+ * Traditional (subject to the user-level script gate below). Simplified
+ * text passes through unchanged (its
  * characters are not conversion keys), so converting everything removes
  * the whole-track decision entirely — and with it the cases where two
  * pipelines decided differently and the displayed script flipped between
@@ -16,6 +18,49 @@ import com.github.houbb.opencc4j.util.ZhConverterUtil
  * Japanese track that also uses kanji is never rewritten.
  */
 internal object OpenCcSubtitleTextConverter {
+
+    /**
+     * The script gate: conversion to Simplified only happens while the
+     * user's own target is Simplified. A user whose configured target (or
+     * device language) is Traditional — Taiwan/Hong Kong users learning
+     * with Traditional subtitles — keeps every subtitle exactly as
+     * authored. Refreshed at every learning selection via
+     * [updateSimplifiedConversionEnabled]; defaults to on.
+     */
+    @Volatile
+    var simplifiedConversionEnabled: Boolean = true
+        private set
+
+    /**
+     * Applies the script gate from the configured target language (the
+     * translation addon's, when available), falling back to the device
+     * language preferences. The first Chinese language in that chain
+     * decides: Traditional disables conversion, anything else enables it.
+     */
+    fun updateSimplifiedConversionEnabled(configuredTargetLanguage: String?) {
+        val candidates = listOfNotNull(configuredTargetLanguage) +
+            DeviceLanguagePreferences.preferredLanguageCodes()
+        val chinese = candidates.firstOrNull(::isChineseLanguageCode)
+        simplifiedConversionEnabled = chinese == null || !isTraditionalChineseCode(chinese)
+    }
+
+    /** Resolves the addon's configured target language, then applies the script gate. */
+    suspend fun refreshSimplifiedConversionEnabled(context: Context) {
+        updateSimplifiedConversionEnabled(
+            DoubleSubtitlesLocalTranslator.configuredTargetLanguage(context),
+        )
+    }
+
+    private fun isChineseLanguageCode(code: String): Boolean {
+        val base = code.trim().lowercase().replace('_', '-').substringBefore('-')
+        return base in setOf("zh", "zho", "chi", "zht", "zhs", "zhe", "cmn", "yue")
+    }
+
+    private fun isTraditionalChineseCode(code: String): Boolean {
+        val normalized = code.trim().lowercase().replace('_', '-')
+        return normalized == "zht" || normalized.contains("hant") ||
+            normalized.endsWith("-tw") || normalized.endsWith("-hk") || normalized.endsWith("-mo")
+    }
 
     /** Unconditional Traditional -> Simplified conversion; safe on already-Simplified text. */
     fun toSimplified(text: String): String {
@@ -28,6 +73,7 @@ internal object OpenCcSubtitleTextConverter {
      * (English, Arabic, ...) and Japanese kana text untouched.
      */
     fun convertChineseText(text: String): String {
+        if (!simplifiedConversionEnabled) return text
         if (text.isBlank() || !containsHan(text) || containsKana(text)) return text
         return toSimplified(text)
     }
