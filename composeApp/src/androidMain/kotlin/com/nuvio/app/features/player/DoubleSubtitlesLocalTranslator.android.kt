@@ -104,15 +104,31 @@ internal object DoubleSubtitlesLocalTranslator {
         deviceLanguage: String?,
     ): Pair<String, String>? {
         val normalizedSource = normalizeLanguageCode(subtitleLanguage) ?: return null
-        if (configuredPair != null) {
-            if (sourceMatchesConfigured) return configuredPair
-            Log.i(TAG, "Selected subtitle ($subtitleLanguage) is not the addon's configured source; merging with configured target ${configuredPair.second}")
-            return subtitleLanguage to configuredPair.second
+        val candidate = if (configuredPair != null) {
+            if (sourceMatchesConfigured) {
+                configuredPair
+            } else {
+                subtitleLanguage to configuredPair.second
+            }
+        } else {
+            val device = deviceLanguage ?: return null
+            subtitleLanguage to device
         }
-        val normalizedDevice = deviceLanguage?.let { normalizeLanguageCode(it) } ?: return null
-        if (normalizedSource == normalizedDevice) return null
-        Log.i(TAG, "Double Subtitles language config unavailable; merging $subtitleLanguage with device language $deviceLanguage")
-        return subtitleLanguage to deviceLanguage
+        // Same language in any variant (zh vs zh-CN vs zh-TW, en-US vs en-GB)
+        // means the content is already in the user's language: nothing to
+        // merge into. The comparison is on the primary language, because
+        // subtitle metadata often reports plain "zh" while the device reports
+        // "zh-CN" — exact code equality would miss that.
+        if (languageMatchesPreference(candidate.first, candidate.second)) {
+            Log.i(TAG, "Selected subtitle (${candidate.first}) is already in the target language (${candidate.second}); no bilingual merge needed")
+            return null
+        }
+        if (configuredPair == null) {
+            Log.i(TAG, "Double Subtitles language config unavailable; merging $subtitleLanguage with device language $deviceLanguage")
+        } else if (!sourceMatchesConfigured) {
+            Log.i(TAG, "Selected subtitle ($subtitleLanguage) is not the addon's configured source; merging with configured target ${configuredPair.second}")
+        }
+        return candidate
     }
 
     /**
