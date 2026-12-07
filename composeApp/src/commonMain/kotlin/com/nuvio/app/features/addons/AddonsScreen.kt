@@ -522,7 +522,7 @@ private fun InstalledAddonCard(
             verticalAlignment = Alignment.Top,
         ) {
             AddonIconBadge(
-                imageUrl = manifest?.logoUrl,
+                imageUrl = addon.logoUrl,
                 icon = Icons.Rounded.Extension,
                 tint = if (manifest != null) Color(0xFF71BDE8) else MaterialTheme.colorScheme.onSurfaceVariant,
             )

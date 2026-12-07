@@ -68,6 +68,14 @@ data class ManagedAddon(
     val enabled: Boolean = true,
     val isRefreshing: Boolean = false,
     val errorMessage: String? = null,
+    /**
+     * Name/logo from the last successfully loaded manifest, kept in local
+     * storage (see AddonRepository's manifest cache). Used only when no live
+     * manifest is loaded — e.g. a disabled addon after a restart, or while
+     * its manifest fetch is still in flight or offline.
+     */
+    val cachedName: String? = null,
+    val cachedLogoUrl: String? = null,
 ) {
     val isActive: Boolean
         get() = enabled && manifest != null
@@ -75,9 +83,13 @@ data class ManagedAddon(
     val displayTitle: String
         get() = userSetName?.takeIf { it.isNotBlank() && it != manifest?.name }
             ?: manifest?.name
+            ?: cachedName?.takeIf { it.isNotBlank() }
             ?: manifestUrl.substringBefore("?").substringAfterLast("/").ifBlank {
                 runBlocking { getString(Res.string.generic_addon) }
             }
+
+    val logoUrl: String?
+        get() = manifest?.logoUrl ?: cachedLogoUrl
 }
 
 data class AddonsUiState(

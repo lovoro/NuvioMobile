@@ -52,6 +52,18 @@ private const val ADDON_PUSH_DEBOUNCE_MS = 500L
 private const val MAX_MANIFEST_LOAD_ATTEMPTS = 3
 private val MANIFEST_LOAD_RETRY_DELAYS_MS = longArrayOf(3_000L, 8_000L)
 
+/**
+ * Last-known display info for an addon (name + logo), kept in local storage
+ * so a card can still show its real name after a restart even when no live
+ * manifest is loaded — e.g. a disabled addon, or while offline. Written on
+ * every successful manifest load; a fresh load always overwrites it.
+ */
+@Serializable
+private data class CachedAddonDisplayInfo(
+    val name: String,
+    val logoUrl: String? = null,
+)
+
 internal fun shouldPushAddonsToServer(authState: AuthState): Boolean =
     authState is AuthState.Authenticated && !authState.isAnonymous
 
@@ -66,6 +78,8 @@ object AddonRepository {
     private var currentProfileId: Int = 1
     private val activeRefreshJobs = mutableMapOf<String, Job>()
     private val pushJobsByProfile = mutableMapOf<Int, Job>()
+    private val manifestCache = mutableMapOf<String, CachedAddonDisplayInfo>()
+    private var manifestCacheProfileId: Int = -1
 
     fun initialize() {
         val effectiveProfileId = resolveEffectiveProfileId(ProfileRepository.activeProfileId)
@@ -76,17 +90,20 @@ object AddonRepository {
 
         val storedUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
         val enabledByUrl = loadLocalEnabledStates()
+        ensureManifestCacheLoaded()
         log.d { "initialize() — local addon count: ${storedUrls.size}" }
         if (storedUrls.isEmpty()) return
 
         val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
         _uiState.value = AddonsUiState(
-            addons = storedUrls.map { manifestUrl ->
-                existingByUrl[manifestUrl].toPendingAddon(
-                    manifestUrl = manifestUrl,
-                    enabled = enabledByUrl[manifestUrl],
-                )
-            },
+            addons = applyManifestCache(
+                storedUrls.map { manifestUrl ->
+                    existingByUrl[manifestUrl].toPendingAddon(
+                        manifestUrl = manifestUrl,
+                        enabled = enabledByUrl[manifestUrl],
+                    )
+                },
+            ),
         )
 
         storedUrls.forEach { manifestUrl ->
@@ -94,6 +111,12 @@ object AddonRepository {
             val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == manifestUrl }
             if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
                 refreshAddon(manifestUrl)
+            } else if (addon?.enabled == false && addon.manifest == null && !addon.isRefreshing) {
+                // Display-only (A): one quick fetch so a disabled addon's
+                // card can show its real name/logo instead of "manifest.json".
+                // No retry here — the cached name (B) covers the offline
+                // case, and the next launch retries.
+                refreshAddon(manifestUrl, displayOnly = true)
             }
         }
     }
@@ -111,6 +134,8 @@ object AddonRepository {
         cancelActiveRefreshes()
         pushJobsByProfile.values.forEach(Job::cancel)
         pushJobsByProfile.clear()
+        manifestCache.clear()
+        manifestCacheProfileId = -1
         currentProfileId = 1
         initialized = false
         _uiState.value = AddonsUiState()
@@ -140,16 +165,19 @@ object AddonRepository {
             log.i { "pullFromServer() — server returned ${rows.size} addons" }
             urls.forEachIndexed { i, u -> log.d { "  server[$i]: $u" } }
 
+            ensureManifestCacheLoaded()
             val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
             _uiState.value = AddonsUiState(
-                addons = urls.map { url ->
-                    val row = rowsByUrl[url]
-                    existingByUrl[url].toPendingAddon(
-                        manifestUrl = url,
-                        userSetName = row?.name?.takeIf { it.isNotBlank() },
-                        enabled = row?.enabled,
-                    )
-                },
+                addons = applyManifestCache(
+                    urls.map { url ->
+                        val row = rowsByUrl[url]
+                        existingByUrl[url].toPendingAddon(
+                            manifestUrl = url,
+                            userSetName = row?.name?.takeIf { it.isNotBlank() },
+                            enabled = row?.enabled,
+                        )
+                    },
+                ),
             )
             persist()
             urls.forEach { url ->
@@ -157,6 +185,8 @@ object AddonRepository {
                 val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == url }
                 if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
                     refreshAddon(url)
+                } else if (addon?.enabled == false && addon.manifest == null && !addon.isRefreshing) {
+                    refreshAddon(url, displayOnly = true)
                 }
             }
             initialized = true
@@ -241,6 +271,7 @@ object AddonRepository {
                 ),
             )
         }
+        recordManifestInCache(manifestUrl, manifest)
         persist()
         pushToServer()
         return AddAddonResult.Success(manifest)
@@ -256,6 +287,9 @@ object AddonRepository {
             if (changed) current.copy(addons = updatedAddons) else current
         }
         if (!changed) return
+        if (manifestCache.remove(manifestUrl) != null) {
+            persistManifestCache()
+        }
         persist()
         pushToServer()
     }
@@ -321,6 +355,13 @@ object AddonRepository {
     fun refreshAddon(
         manifestUrl: String,
         forceRefresh: Boolean = false,
+        /**
+         * Display-only load for a disabled addon: one quick attempt, just to
+         * fill in the card's name/logo. A failure stays quiet (no error on
+         * the card) — the cached name covers the offline case, and the next
+         * launch retries.
+         */
+        displayOnly: Boolean = false,
     ) {
         val existingJob = activeRefreshJobs[manifestUrl]
         if (existingJob?.isActive == true) return
@@ -329,10 +370,15 @@ object AddonRepository {
         var refreshJob: Job? = null
         refreshJob = scope.launch {
             try {
-                val result = loadManifestWithRetry(
-                    manifestUrl = manifestUrl,
-                    forceRefresh = forceRefresh,
-                )
+                val result = if (displayOnly) {
+                    loadManifestOnce(manifestUrl)
+                } else {
+                    loadManifestWithRetry(
+                        manifestUrl = manifestUrl,
+                        forceRefresh = forceRefresh,
+                    )
+                }
+                result.onSuccess { manifest -> recordManifestInCache(manifestUrl, manifest) }
 
                 _uiState.update { current ->
                     current.copy(
@@ -349,10 +395,14 @@ object AddonRepository {
                                         )
                                     },
                                     onFailure = { error ->
-                                        addon.copy(
-                                            isRefreshing = false,
-                                            errorMessage = error.message ?: getString(Res.string.addon_load_manifest_failed),
-                                        )
+                                        if (displayOnly) {
+                                            addon.copy(isRefreshing = false)
+                                        } else {
+                                            addon.copy(
+                                                isRefreshing = false,
+                                                errorMessage = error.message ?: getString(Res.string.addon_load_manifest_failed),
+                                            )
+                                        }
                                     },
                                 )
                             }
@@ -407,6 +457,54 @@ object AddonRepository {
             lastFailure ?: IllegalStateException("Manifest load never attempted"),
         )
     }
+
+    /**
+     * Single-attempt manifest load, for display-only refreshes of disabled
+     * addons (see refreshAddon(displayOnly = true)).
+     */
+    private suspend fun loadManifestOnce(manifestUrl: String): Result<AddonManifest> =
+        runCatching {
+            val payload = fetchAddonResponseText(url = manifestUrl)
+            AddonManifestParser.parse(
+                manifestUrl = manifestUrl,
+                payload = payload,
+            )
+        }
+
+    private fun ensureManifestCacheLoaded() {
+        if (manifestCacheProfileId == currentProfileId) return
+        manifestCacheProfileId = currentProfileId
+        manifestCache.clear()
+        val raw = AddonStorage.loadAddonManifestCache(currentProfileId) ?: return
+        runCatching {
+            json.decodeFromString<Map<String, CachedAddonDisplayInfo>>(raw)
+        }.onSuccess { manifestCache.putAll(it) }
+    }
+
+    private fun persistManifestCache() {
+        val raw = runCatching { json.encodeToString(manifestCache) }.getOrNull() ?: return
+        AddonStorage.saveAddonManifestCache(currentProfileId, raw)
+    }
+
+    private fun recordManifestInCache(manifestUrl: String, manifest: AddonManifest) {
+        ensureManifestCacheLoaded()
+        val info = CachedAddonDisplayInfo(name = manifest.name, logoUrl = manifest.logoUrl)
+        if (manifestCache[manifestUrl] == info) return
+        manifestCache[manifestUrl] = info
+        persistManifestCache()
+    }
+
+    /** Fills in cached name/logo for rows that have no live manifest yet. */
+    private fun applyManifestCache(addons: List<ManagedAddon>): List<ManagedAddon> =
+        addons.map { addon ->
+            if (addon.manifest != null) {
+                addon
+            } else {
+                val cached = manifestCache[addon.manifestUrl]
+                if (cached == null) addon
+                else addon.copy(cachedName = cached.name, cachedLogoUrl = cached.logoUrl)
+            }
+        }
 
     private fun pushToServer() {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) return
