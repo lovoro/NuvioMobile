@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +41,14 @@ internal object DoubleSubtitlesLocalTranslator {
     private const val PRIORITY_CUES_BEFORE = 10
     private const val PRIORITY_CUES_AFTER = 40
     private const val CACHE_DIRECTORY = "embedded_learning_subtitles"
+    // How long the merge/translation paths wait for addon manifests to settle
+    // before concluding the addon is unavailable. A blocked host blackholes
+    // connections (60s per attempt x 3 retries), so an unbounded wait would
+    // stall the bilingual merge for ~3 minutes after entering an episode;
+    // 15s is plenty for a reachable manifest (a few KB) while keeping the
+    // device-language fallback prompt. A later selection re-reads the pair
+    // once the manifest has loaded.
+    private const val ADDON_STATE_WAIT_TIMEOUT_MS = 15_000L
     private const val MAX_MEMORY_CACHE_TRACKS = 6
     private val memoryCache = object : java.util.LinkedHashMap<String, Map<String, CachedSubtitle>>(8, 0.75f, true) {
         override fun removeEldestEntry(
@@ -64,9 +73,11 @@ internal object DoubleSubtitlesLocalTranslator {
     /** Reads both language codes from /configure/{source}/{target}/manifest.json. */
     suspend fun configuredLanguagePair(context: Context): Pair<String, String>? = withContext(Dispatchers.IO) {
         AddonRepository.initialize()
-        val state = AddonRepository.uiState.first { current ->
-            current.addons.any { it.manifest?.id == ADDON_ID } || current.addons.none { it.isRefreshing }
-        }
+        val state = withTimeoutOrNull(ADDON_STATE_WAIT_TIMEOUT_MS) {
+            AddonRepository.uiState.first { current ->
+                current.addons.any { it.manifest?.id == ADDON_ID } || current.addons.none { it.isRefreshing }
+            }
+        } ?: return@withContext null
         val addon = state.addons.firstOrNull { it.enabled && it.manifest?.id == ADDON_ID }
             ?: return@withContext null
         val segments = runCatching {
