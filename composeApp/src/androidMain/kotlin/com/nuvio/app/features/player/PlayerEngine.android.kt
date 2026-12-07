@@ -1086,10 +1086,16 @@ private fun ExoPlayerSurface(
                     learningSubtitleSelectionGeneration == selectionGeneration &&
                     learningSubtitlePrefetchTrackKey == trackKey
                 ) {
-                    val pair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
-                    if (pair != null &&
+                    val configuredPair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
+                    val sourceMatchesConfigured = configuredPair != null &&
                         DoubleSubtitlesLocalTranslator.isSourceLanguageAllowed(context, format.language.orEmpty())
-                    ) {
+                    val pair = DoubleSubtitlesLocalTranslator.resolveEffectiveMergeLanguagePair(
+                        configuredPair = configuredPair,
+                        sourceMatchesConfigured = sourceMatchesConfigured,
+                        subtitleLanguage = format.language.orEmpty(),
+                        deviceLanguage = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull(),
+                    )
+                    if (pair != null) {
                         PlayerEmbeddedSubtitleCapture.beginTargetTrackLookup(pair.second)
                         val liveTarget = exoPlayer.currentTracks.groups.asSequence()
                             .filter { it.type == C.TRACK_TYPE_TEXT }
@@ -1130,9 +1136,21 @@ private fun ExoPlayerSurface(
         Log.d(TAG, "Starting embedded subtitle prefetch for track=$selectedTrackNumber")
         learningSubtitleLoadJob = coroutineScope.launch {
             val configuredPair = DoubleSubtitlesLocalTranslator.configuredLanguagePair(context)
-            OpenCcSubtitleTextConverter.updateSimplifiedConversionEnabled(configuredPair?.second)
             val sourceLanguageMatches = configuredPair != null &&
                 DoubleSubtitlesLocalTranslator.isSourceLanguageAllowed(context, format.language.orEmpty())
+            // The merge pair is resolved once and shared by the live-capture
+            // lookup above and the extraction below: the addon pair when it
+            // applies, otherwise the selected subtitle language with the
+            // configured target or the device language. The audio track is
+            // not consulted. Translation availability is a separate question
+            // and stays gated on the configured pair (see the block message).
+            val languagePair = DoubleSubtitlesLocalTranslator.resolveEffectiveMergeLanguagePair(
+                configuredPair = configuredPair,
+                sourceMatchesConfigured = sourceLanguageMatches,
+                subtitleLanguage = format.language.orEmpty(),
+                deviceLanguage = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull(),
+            )
+            OpenCcSubtitleTextConverter.updateSimplifiedConversionEnabled(languagePair?.second)
             val manualTranslationBlockMessage = when {
                 configuredPair == null -> "未检测到有效插件，请检查插件配置。"
                 !sourceLanguageMatches -> "当前字幕语言与插件配置的源语言不一致，无需翻译。"
@@ -1145,55 +1163,6 @@ private fun ExoPlayerSurface(
                 manualTranslationBlockMessage == null,
                 manualTranslationBlockMessage,
             )
-            // The addon configuration remains authoritative whenever it is available.
-            // Only when no valid pair can be read do we derive the pair locally:
-            // selected embedded source subtitle must match the currently selected audio,
-            // and the native target is the device's first preferred language.
-            val languagePair = configuredPair?.takeIf { sourceLanguageMatches } ?: if (configuredPair == null) {
-                val selectedAudioLanguage = exoPlayer.currentTracks.groups.asSequence()
-                    .filter { it.type == C.TRACK_TYPE_AUDIO }
-                    .flatMap { group ->
-                        (0 until group.length).asSequence()
-                            .filter(group::isTrackSelected)
-                            .map { group.getTrackFormat(it).language.orEmpty() }
-                    }
-                    .firstOrNull { language ->
-                        language.isNotBlank() && !language.equals("und", ignoreCase = true) &&
-                            !language.equals("unknown", ignoreCase = true)
-                    }
-                val deviceTargetLanguage = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull()
-                val fallbackPair = if (
-                    selectedAudioLanguage != null &&
-                    deviceTargetLanguage != null &&
-                    SubtitleLanguageMatching.trackMatchesLanguage(
-                        name = format.label?.toString(),
-                        language = format.language,
-                        trackId = format.id,
-                        target = selectedAudioLanguage,
-                    )
-                ) {
-                    selectedAudioLanguage to deviceTargetLanguage
-                } else {
-                    null
-                }
-                if (fallbackPair != null) {
-                    Log.i(
-                        TAG,
-                        "Double Subtitles language config unavailable; using local language pair " +
-                            "source=${fallbackPair.first} target=${fallbackPair.second}",
-                    )
-                } else {
-                    Log.w(
-                        TAG,
-                        "Double Subtitles language config unavailable and local fallback could not be resolved: " +
-                            "audio=$selectedAudioLanguage subtitle=${format.language}/${format.label} device=$deviceTargetLanguage",
-                    )
-                }
-                fallbackPair
-            } else {
-                null
-            }
-
             suspend fun loadSourceOnly() {
                 PlayerEmbeddedSubtitleCapture.setTargetTrack(null, "")
                 val cachedSourceCues = runCatching { PlayerEmbeddedSubtitleCache.read(cacheKey) }.getOrNull()

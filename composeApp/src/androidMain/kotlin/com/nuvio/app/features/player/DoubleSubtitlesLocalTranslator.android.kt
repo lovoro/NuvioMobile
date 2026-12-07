@@ -82,6 +82,40 @@ internal object DoubleSubtitlesLocalTranslator {
         configuredLanguagePair(context)?.second
 
     /**
+     * Resolves the (source, target) language pair used for embedded bilingual
+     * merging. The merge itself is local time-based pairing of two embedded
+     * tracks, so it must not depend on the audio track or on the addon server:
+     * - Addon pair available and the selected subtitle matches its source ->
+     *   the configured pair (translation stays available).
+     * - Addon pair available but the selected subtitle is another language
+     *   (e.g. Korean/Japanese) -> merge with the configured target;
+     *   translation stays blocked by the source mismatch.
+     * - No addon pair readable -> fall back to the selected subtitle language
+     *   as the source and the device's first preferred language as the target,
+     *   as long as they differ. The audio track is deliberately not consulted:
+     *   its language metadata is often missing ("und") in torrent files.
+     * Returns null when there is nothing sensible to merge into (unknown
+     * source language, or source and target are the same language).
+     */
+    fun resolveEffectiveMergeLanguagePair(
+        configuredPair: Pair<String, String>?,
+        sourceMatchesConfigured: Boolean,
+        subtitleLanguage: String,
+        deviceLanguage: String?,
+    ): Pair<String, String>? {
+        val normalizedSource = normalizeLanguageCode(subtitleLanguage) ?: return null
+        if (configuredPair != null) {
+            if (sourceMatchesConfigured) return configuredPair
+            Log.i(TAG, "Selected subtitle ($subtitleLanguage) is not the addon's configured source; merging with configured target ${configuredPair.second}")
+            return subtitleLanguage to configuredPair.second
+        }
+        val normalizedDevice = deviceLanguage?.let { normalizeLanguageCode(it) } ?: return null
+        if (normalizedSource == normalizedDevice) return null
+        Log.i(TAG, "Double Subtitles language config unavailable; merging $subtitleLanguage with device language $deviceLanguage")
+        return subtitleLanguage to deviceLanguage
+    }
+
+    /**
      * Returns a preference rank for a Chinese subtitle track. Lower is better:
      * configured script/region, unspecified Chinese, then the opposite script.
      * Language metadata and human-readable labels are both considered because
