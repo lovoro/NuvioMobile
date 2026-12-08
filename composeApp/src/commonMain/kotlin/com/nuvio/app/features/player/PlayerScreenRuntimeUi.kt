@@ -52,6 +52,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameMillis
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -156,12 +159,22 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         }
     }
     val isInPip = rememberIsInPictureInPicture()
+    // Lock screen / background pauses the learning pipeline's continuous
+    // work (per-frame highlight position, embedded extraction): nobody sees
+    // the panel then, and on a throttled SoC it starves torrent playback.
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isPlayerUiVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    LaunchedEffect(isPlayerUiVisible) {
+        PlayerLearningSubtitleState.setUiVisible(isPlayerUiVisible)
+    }
     val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
     val smoothLearningPositionMs = rememberSmoothLearningPositionMs(
         snapshotPositionMs = playbackSnapshot.positionMs,
         isPlaying = playbackSnapshot.isPlaying,
         playbackSpeed = playbackSnapshot.playbackSpeed,
         durationMs = playbackSnapshot.durationMs,
+        enabled = isPlayerUiVisible && !isInPip &&
+            (learningMode || playerSettingsUiState.landscapeLearningModeEnabled),
     )
     val displayedLearningPositionMs = scrubbingPositionMs ?: smoothLearningPositionMs
     val isEpisode = activeSeasonNumber != null && activeEpisodeNumber != null
@@ -1876,21 +1889,23 @@ private fun rememberSmoothLearningPositionMs(
     isPlaying: Boolean,
     playbackSpeed: Float,
     durationMs: Long,
+    enabled: Boolean,
 ): Long {
     var anchor by remember { mutableStateOf(SmoothPositionAnchor(snapshotPositionMs, -1L)) }
     var smoothPositionMs by remember { mutableStateOf(snapshotPositionMs) }
 
-    // Re-anchor on every fresh snapshot, on play/pause changes, and on
-    // speed changes (the old speed is baked into the elapsed window).
-    LaunchedEffect(snapshotPositionMs, isPlaying, playbackSpeed) {
+    // Re-anchor on every fresh snapshot, on play/pause changes, on speed
+    // changes (the old speed is baked into the elapsed window), and when the
+    // highlight becomes visible again after a lock-screen pause.
+    LaunchedEffect(snapshotPositionMs, isPlaying, playbackSpeed, enabled) {
         anchor = SmoothPositionAnchor(snapshotPositionMs, -1L)
         if (!isPlaying) {
             smoothPositionMs = snapshotPositionMs
         }
     }
 
-    LaunchedEffect(isPlaying, playbackSpeed) {
-        if (!isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, playbackSpeed, enabled) {
+        if (!isPlaying || !enabled) return@LaunchedEffect
         while (true) {
             withFrameMillis { frameMs ->
                 val current = anchor

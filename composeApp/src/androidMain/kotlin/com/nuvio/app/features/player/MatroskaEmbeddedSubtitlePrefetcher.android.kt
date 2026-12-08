@@ -265,6 +265,11 @@ internal object MatroskaEmbeddedSubtitlePrefetcher {
         val consumedTargetCues = mutableListOf<LearningSubtitleCue>()
         var complete = true
         while (pendingPositions.isNotEmpty()) {
+            // Extraction is learning-pipeline work: pause it while the screen
+            // is locked or the app backgrounded so it cannot starve playback
+            // on a throttled SoC. Resumes at the next Cluster on return; the
+            // priority window below re-centres on the live position.
+            PlayerLearningSubtitleState.awaitUiVisible()
             if (budget.requests >= MAX_REQUESTS || budget.bytes >= MAX_BYTES) {
                 complete = false
                 break

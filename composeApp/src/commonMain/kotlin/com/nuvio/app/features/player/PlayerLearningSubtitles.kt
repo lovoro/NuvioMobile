@@ -9,6 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.TimeMark
@@ -196,6 +199,22 @@ sealed interface ManualMergeTargetRequest {
 }
 
 object PlayerLearningSubtitleState {
+    // Whether the player UI is on screen (activity at least STARTED). The
+    // learning pipeline is a visual feature: while the screen is locked or
+    // the app backgrounded, its continuous work (per-frame highlight
+    // position, embedded extraction) only competes with playback on a
+    // throttled SoC, so those paths pause until the UI returns.
+    private val uiVisibleState = MutableStateFlow(true)
+    val uiVisible: StateFlow<Boolean> = uiVisibleState
+
+    fun setUiVisible(visible: Boolean) {
+        uiVisibleState.value = visible
+    }
+
+    suspend fun awaitUiVisible() {
+        uiVisibleState.first { it }
+    }
+
     var showTranslationDiagnostics by mutableStateOf(false)
     var translationDiagnosticEvents by mutableStateOf<List<TranslationDiagnosticEvent>>(emptyList())
         private set
