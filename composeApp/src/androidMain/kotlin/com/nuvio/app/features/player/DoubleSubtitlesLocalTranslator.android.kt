@@ -55,6 +55,13 @@ internal object DoubleSubtitlesLocalTranslator {
             eldest: MutableMap.MutableEntry<String, Map<String, CachedSubtitle>>?,
         ): Boolean = size > MAX_MEMORY_CACHE_TRACKS
     }
+    // Timing-fallback text index per cache bucket, keyed like memoryCache and
+    // validated by bucket instance identity (writeCache replaces the bucket
+    // instance, which naturally invalidates the memoised index). Restore is
+    // offered every publish batch during playback; rebuilding the index per
+    // call would burn CPU on a throttled lock-screen SoC for a few new cues.
+    private val fallbackIndexCache =
+        mutableMapOf<String, Pair<Map<String, CachedSubtitle>, Map<String, List<Pair<String, CachedSubtitle>>>>>()
     private class TranslationHttpException(val statusCode: Int, message: String) : Exception(message)
 
     private data class CachedSubtitle(
@@ -678,12 +685,16 @@ internal object DoubleSubtitlesLocalTranslator {
         cues: List<LearningSubtitleCue>,
         requiredSourceLanguage: String? = null,
     ): List<LearningSubtitleCue> = withContext(Dispatchers.IO) {
-        if (cues.isEmpty()) return@withContext cues
-        AddonRepository.initialize()
-        val addonsState = AddonRepository.uiState.first { state ->
-            state.addons.any { it.manifest?.id == ADDON_ID } ||
-                state.addons.none { it.isRefreshing }
+        if (cues.isEmpty() || cues.none { it.translationText.isNullOrBlank() }) {
+            return@withContext cues
         }
+        AddonRepository.initialize()
+        val addonsState = withTimeoutOrNull(ADDON_STATE_WAIT_TIMEOUT_MS) {
+            AddonRepository.uiState.first { state ->
+                state.addons.any { it.manifest?.id == ADDON_ID } ||
+                    state.addons.none { it.isRefreshing }
+            }
+        } ?: return@withContext cues
         val addon = addonsState.addons.firstOrNull { managed ->
             managed.enabled && managed.manifest?.id == ADDON_ID
         } ?: run {
@@ -718,23 +729,20 @@ internal object DoubleSubtitlesLocalTranslator {
         // Keep cue identities for this restore pass; never recompute SHA-256 while matching.
         val cueIds = cues.map { cueIdentity(it) }
         val currentCueIds = cueIds.toHashSet()
-        val fileSummary = runCatching {
-            if (!cacheFile.isFile) "missing"
-            else {
-                val root = JSONObject(cacheFile.readText(Charsets.UTF_8))
-                val buckets = root.optJSONObject("translations")
-                val bucketExists = buckets?.has(configId) == true
-                val bucketCueCount = buckets?.optJSONObject(configId)
-                    ?.optJSONObject("cues")?.length() ?: 0
-                "exists bytes=${cacheFile.length()} version=${root.optInt("version", -1)} configBucket=$bucketExists bucketCues=$bucketCueCount"
-            }
-        }.getOrElse { "unreadable error=${it.javaClass.simpleName}:${it.message}" }
-        Log.i(TAG, "Cache restore inspect: trackKeyHash=${sha256(trackCacheKey)} file=${cacheFile.name} fileState={$fileSummary} configId=${configId.take(12)} currentCues=${cues.size} uniqueCueIds=${currentCueIds.size}")
         val legacyTranslations = (readCachedBucket(legacyTrackFile, configId) +
             readCachedBucket(legacyEndpointFile, configId))
             .filterKeys { it in currentCueIds }
-        val cache = readCachedBucket(cacheFile, configId).toMutableMap().apply {
-            legacyTranslations.forEach { (id, value) -> putIfAbsent(id, value) }
+        val mainBucket = readCachedBucket(cacheFile, configId)
+        val legacyAdded = legacyTranslations.any { (id, _) -> id !in mainBucket }
+        // Reuse the memoised bucket as-is when legacy entries add nothing, so
+        // the fallback index memo can key on its instance identity instead of
+        // rebuilding over a fresh copy on every publish batch.
+        val cache: Map<String, CachedSubtitle> = if (!legacyAdded) {
+            mainBucket
+        } else {
+            mainBucket.toMutableMap().apply {
+                legacyTranslations.forEach { (id, value) -> putIfAbsent(id, value) }
+            }
         }
         val matchedCueCount = currentCueIds.count { it in cache }
         Log.i(TAG, "Cache restore match: cacheEntries=${cache.size} legacyMatches=${legacyTranslations.size} matchedCueIds=$matchedCueCount unmatchedCueIds=${(currentCueIds.size - matchedCueCount)}")
@@ -742,24 +750,22 @@ internal object DoubleSubtitlesLocalTranslator {
             Log.w(TAG, "Cache restore miss: no entries for current config/track; trackKeyHash=${sha256(trackCacheKey)} configId=${configId.take(12)}")
             return@withContext cues
         }
-        if (legacyTranslations.isNotEmpty()) {
+        if (legacyAdded) {
             writeCache(cacheFile, cache, configId)
-            if (legacyTrackFile.isFile) legacyTrackFile.delete()
+        }
+        if (legacyTranslations.isNotEmpty() && legacyTrackFile.isFile) {
+            legacyTrackFile.delete()
         }
 
         var upgradedLegacyEntries = false
-        // Build one text index for timing-tolerance matches. Each text bucket is
-        // sorted by start time, so a cue probes only the nearby timing window instead of
-        // scanning every cached subtitle for every current cue. The windows are wide
-        // because live-capture timings are estimates: a cue captured from the text
-        // output carries the moment it was seen (and a placeholder end while active),
-        // which shifts by seconds between sessions, while parser/extraction timings
-        // are exact. Matching stays safe at this width because the text must match
-        // first, the nearest start wins, and each cache entry is consumed once.
-        val fallbackIndex = cache.entries.asSequence()
-            .filter { it.value.originalText.isNotBlank() }
-            .groupBy({ restoreTextKey(it.value.originalText) }, { it.key to it.value })
-            .mapValues { (_, entries) -> entries.sortedBy { it.second.startTimeMs } }
+        // Timing-tolerance matches probe a text index (memoised per bucket in
+        // fallbackIndexFor). The windows are wide because live-capture timings
+        // are estimates: a cue captured from the text output carries the moment
+        // it was seen (and a placeholder end while active), which shifts by
+        // seconds between sessions, while parser/extraction timings are exact.
+        // Matching stays safe at this width because the text must match first,
+        // the nearest start wins, and each cache entry is consumed once.
+        val fallbackIndex = fallbackIndexFor(cacheFile, configId, cache)
         val usedCacheIds = mutableSetOf<String>()
         var timingFallbackMatches = 0
         val restored = cues.mapIndexed { index, cue ->
@@ -898,6 +904,36 @@ internal object DoubleSubtitlesLocalTranslator {
             }
             return loaded
         }
+    }
+
+    /**
+     * Timing-fallback text index for a cache bucket, memoised by bucket
+     * instance identity. Each text bucket is sorted by start time, so a cue
+     * probes only the nearby timing window instead of scanning every cached
+     * subtitle. Restore runs per publish batch during playback, so the index
+     * must not be rebuilt per call; writeCache replacing the bucket instance
+     * is what invalidates the memo.
+     */
+    private fun fallbackIndexFor(
+        file: File,
+        configId: String,
+        cache: Map<String, CachedSubtitle>,
+    ): Map<String, List<Pair<String, CachedSubtitle>>> {
+        val scopeKey = "${file.absolutePath}|$configId"
+        synchronized(fallbackIndexCache) {
+            fallbackIndexCache[scopeKey]?.let { (bucket, index) ->
+                if (bucket === cache) return index
+            }
+        }
+        val index = cache.entries.asSequence()
+            .filter { it.value.originalText.isNotBlank() }
+            .groupBy({ restoreTextKey(it.value.originalText) }, { it.key to it.value })
+            .mapValues { (_, entries) -> entries.sortedBy { it.second.startTimeMs } }
+        synchronized(fallbackIndexCache) {
+            if (fallbackIndexCache.size >= MAX_MEMORY_CACHE_TRACKS) fallbackIndexCache.clear()
+            fallbackIndexCache[scopeKey] = cache to index
+        }
+        return index
     }
 
     private fun writeCache(file: File, values: Map<String, CachedSubtitle>, configId: String) {
