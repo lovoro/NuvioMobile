@@ -215,6 +215,94 @@ object PlayerLearningSubtitleState {
         uiVisibleState.first { it }
     }
 
+    // Lock-screen stutter diagnostics (temporary, remove after diagnosis):
+    // counters gathered while the UI is hidden, summarised into the panel on
+    // return. Snapshot count vs locked duration exposes process freezing or
+    // throttling by the system; minimum buffered-ahead exposes download
+    // starvation; frame count verifies the highlight loop really stops.
+    var lockDiagMessage by mutableStateOf<String?>(null)
+        private set
+    private val lockDiagLock = Any()
+    private var lockDiagStart: TimeMark? = null
+    private var lockDiagSnapshotCount = 0
+    private var lockDiagPublishCount = 0
+    private var lockDiagFrameCount = 0
+    private var lockDiagMinBufferedAheadMs = Long.MAX_VALUE
+    private var lockDiagMaxSnapshotGapMs = 0L
+    private var lockDiagLastSnapshot: TimeMark? = null
+    private var lockDiagMemoryAtLock = ""
+
+    fun lockDiagBegin(memory: String) {
+        synchronized(lockDiagLock) {
+            lockDiagStart = TimeSource.Monotonic.markNow()
+            lockDiagSnapshotCount = 0
+            lockDiagPublishCount = 0
+            lockDiagFrameCount = 0
+            lockDiagMinBufferedAheadMs = Long.MAX_VALUE
+            lockDiagMaxSnapshotGapMs = 0L
+            lockDiagLastSnapshot = null
+            lockDiagMemoryAtLock = memory
+        }
+    }
+
+    fun lockDiagSnapshot(bufferedAheadMs: Long) {
+        synchronized(lockDiagLock) {
+            if (lockDiagStart == null) return
+            lockDiagSnapshotCount++
+            if (bufferedAheadMs < lockDiagMinBufferedAheadMs) {
+                lockDiagMinBufferedAheadMs = bufferedAheadMs
+            }
+            val now = TimeSource.Monotonic.markNow()
+            lockDiagLastSnapshot?.let { last ->
+                val gapMs = (now - last).inWholeMilliseconds
+                if (gapMs > lockDiagMaxSnapshotGapMs) lockDiagMaxSnapshotGapMs = gapMs
+            }
+            lockDiagLastSnapshot = now
+        }
+    }
+
+    fun lockDiagPublish() {
+        synchronized(lockDiagLock) {
+            if (lockDiagStart != null) lockDiagPublishCount++
+        }
+    }
+
+    fun lockDiagFrame() {
+        synchronized(lockDiagLock) {
+            if (lockDiagStart != null) lockDiagFrameCount++
+        }
+    }
+
+    fun lockDiagEnd(memory: String) {
+        synchronized(lockDiagLock) {
+            val start = lockDiagStart ?: return
+            lockDiagStart = null
+            val lockedMs = start.elapsedNow().inWholeMilliseconds
+            if (lockedMs < 5_000L) return
+            val expectedSnapshots = lockedMs / 250L
+            val minBufferSec = if (lockDiagMinBufferedAheadMs == Long.MAX_VALUE) {
+                -1L
+            } else {
+                lockDiagMinBufferedAheadMs / 1_000L
+            }
+            lockDiagMessage = "锁屏诊断 时长${lockedMs / 1_000L}s " +
+                "轮询$lockDiagSnapshotCount/$expectedSnapshots " +
+                "最大间隔${lockDiagMaxSnapshotGapMs}ms 缓冲最低${minBufferSec}s " +
+                "发布$lockDiagPublishCount 帧$lockDiagFrameCount " +
+                "内存$lockDiagMemoryAtLock→$memory 进程未重启"
+        }
+    }
+
+    /** The process died while locked; only the on-disk marker survived. */
+    fun lockDiagReportRestart(lockedMs: Long, memoryAtLock: String, memoryNow: String) {
+        synchronized(lockDiagLock) {
+            lockDiagStart = null
+            if (lockedMs < 5_000L) return
+            lockDiagMessage = "锁屏诊断 时长${lockedMs / 1_000L}s 进程已重启 " +
+                "内存$memoryAtLock→$memoryNow"
+        }
+    }
+
     var showTranslationDiagnostics by mutableStateOf(false)
     var translationDiagnosticEvents by mutableStateOf<List<TranslationDiagnosticEvent>>(emptyList())
         private set
@@ -614,6 +702,7 @@ object PlayerLearningSubtitleState {
     }
 
     private fun publishCombined(live: List<LearningSubtitleCue>) {
+        lockDiagPublish()
         cues = applyManualMergePairing(mergeCueLists(live, prefetchedCues))
         refreshTranslationProgress()
         scheduleTranslationCacheRestore(cues)
@@ -918,6 +1007,7 @@ object PlayerLearningSubtitleState {
      */
     fun appendPartialCues(newCues: List<LearningSubtitleCue>) {
         if (completeExtractionLoaded || newCues.isEmpty()) return
+        lockDiagPublish()
         val validNewCues = newCues
             .map { cue -> cue.copy(
                 text = normalizeLearningSubtitleText(cue.text),
@@ -959,6 +1049,7 @@ object PlayerLearningSubtitleState {
     }
 
     fun update(newCues: List<LearningSubtitleCue>) {
+        lockDiagPublish()
         invalidatePartialCueIndex()
         isLiveCapture = false
         completeExtractionLoaded = true

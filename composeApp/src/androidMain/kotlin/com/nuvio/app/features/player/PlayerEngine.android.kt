@@ -700,6 +700,11 @@ private fun ExoPlayerSurface(
 
     fun dispatchExoPlayerSnapshot() {
         val snapshot = exoPlayer.snapshot()
+        if (!PlayerLearningSubtitleState.uiVisible.value) {
+            PlayerLearningSubtitleState.lockDiagSnapshot(
+                snapshot.bufferedPositionMs - snapshot.positionMs,
+            )
+        }
         latestOnSnapshot.value(snapshot)
         nowPlayingController.syncPlayback(snapshot)
     }
@@ -1932,11 +1937,15 @@ private fun ExoPlayerSurface(
                     // Engine-side visibility signal for the learning pipeline:
                     // composition-independent, so lock-screen pauses engage
                     // even if recomposition is parked.
+                    lockDiagConsumeMarker(context)
                     PlayerLearningSubtitleState.setUiVisible(true)
                     exoPlayer.playWhenReady = latestPlayWhenReady.value
                 }
                 Lifecycle.Event.ON_STOP -> {
                     PlayerLearningSubtitleState.setUiVisible(false)
+                    val lockMemory = lockDiagMemoryString()
+                    PlayerLearningSubtitleState.lockDiagBegin(lockMemory)
+                    lockDiagWriteMarker(context, lockMemory)
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
@@ -2624,8 +2633,16 @@ private fun LibmpvPlayerSurface(
             // Engine-side visibility signal for the learning pipeline (see the
             // ExoPlayer observer): set before the view check so it always fires.
             when (event) {
-                Lifecycle.Event.ON_START -> PlayerLearningSubtitleState.setUiVisible(true)
-                Lifecycle.Event.ON_STOP -> PlayerLearningSubtitleState.setUiVisible(false)
+                Lifecycle.Event.ON_START -> {
+                    lockDiagConsumeMarker(context)
+                    PlayerLearningSubtitleState.setUiVisible(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    PlayerLearningSubtitleState.setUiVisible(false)
+                    val lockMemory = lockDiagMemoryString()
+                    PlayerLearningSubtitleState.lockDiagBegin(lockMemory)
+                    lockDiagWriteMarker(context, lockMemory)
+                }
                 else -> Unit
             }
             val view = playerViewRef ?: return@LifecycleEventObserver
@@ -2654,6 +2671,11 @@ private fun LibmpvPlayerSurface(
         fun dispatchSnapshot(updateKeepScreenOn: Boolean = false) {
             coroutineScope.launch(Dispatchers.Main.immediate) {
                 val snapshot = view.snapshot()
+                if (!PlayerLearningSubtitleState.uiVisible.value) {
+                    PlayerLearningSubtitleState.lockDiagSnapshot(
+                        snapshot.bufferedPositionMs - snapshot.positionMs,
+                    )
+                }
                 latestOnSnapshot.value(snapshot)
                 nowPlayingController?.syncPlayback(snapshot)
                 if (updateKeepScreenOn) {
@@ -4663,6 +4685,44 @@ private fun isLoopbackPlaybackSource(value: String): Boolean = runCatching {
         else -> false
     }
 }.getOrDefault(false)
+
+// Lock-screen stutter diagnostics (temporary, remove after diagnosis).
+private fun lockDiagMemoryString(): String {
+    val runtime = Runtime.getRuntime()
+    val heapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
+    val pssMb = android.os.Debug.getPss() / 1024L
+    return "堆${heapUsedMb}MB/PSS${pssMb}MB"
+}
+
+private fun lockDiagMarkerFile(context: Context): File =
+    File(context.filesDir, "lock_diag_marker.txt")
+
+private fun lockDiagWriteMarker(context: Context, memory: String) {
+    runCatching {
+        lockDiagMarkerFile(context).writeText(
+            "${System.currentTimeMillis()}|${android.os.Process.getStartElapsedRealtime()}|$memory",
+        )
+    }
+}
+
+private fun lockDiagConsumeMarker(context: Context) {
+    val marker = lockDiagMarkerFile(context)
+    val content = runCatching { marker.readText() }.getOrNull() ?: return
+    runCatching { marker.delete() }
+    val parts = content.split("|")
+    if (parts.size < 3) return
+    val lockWallMs = parts[0].toLongOrNull() ?: return
+    val processStartAtLock = parts[1].toLongOrNull() ?: return
+    if (processStartAtLock != android.os.Process.getStartElapsedRealtime()) {
+        PlayerLearningSubtitleState.lockDiagReportRestart(
+            lockedMs = System.currentTimeMillis() - lockWallMs,
+            memoryAtLock = parts[2],
+            memoryNow = lockDiagMemoryString(),
+        )
+    } else {
+        PlayerLearningSubtitleState.lockDiagEnd(lockDiagMemoryString())
+    }
+}
 
 private fun diagnosticPlayerMessage(value: String?): String =
     value?.replace('\n', ' ')?.replace('\r', ' ')?.take(160) ?: "none"

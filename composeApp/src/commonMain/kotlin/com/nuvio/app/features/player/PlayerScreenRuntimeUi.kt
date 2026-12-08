@@ -1912,6 +1912,9 @@ private fun rememberSmoothLearningPositionMs(
         if (!isPlaying || !enabled) return@LaunchedEffect
         while (true) {
             withFrameMillis { frameMs ->
+                if (!PlayerLearningSubtitleState.uiVisible.value) {
+                    PlayerLearningSubtitleState.lockDiagFrame()
+                }
                 val current = anchor
                 if (current.frameMs < 0L) {
                     anchor = current.copy(frameMs = frameMs)
@@ -2505,6 +2508,9 @@ private fun LearningSubtitlePanel(
                 delay(5_000L)
                 PlayerLearningSubtitleState.dismissTranslationMessage(message, messageGeneration)
             }
+            Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+        }
+        PlayerLearningSubtitleState.lockDiagMessage?.let { message ->
             Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
         }
         Spacer(Modifier.height(2.dp))
