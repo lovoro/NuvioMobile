@@ -1928,8 +1928,15 @@ private fun ExoPlayerSurface(
         val activity = context.findActivity()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> exoPlayer.playWhenReady = latestPlayWhenReady.value
+                Lifecycle.Event.ON_START -> {
+                    // Engine-side visibility signal for the learning pipeline:
+                    // composition-independent, so lock-screen pauses engage
+                    // even if recomposition is parked.
+                    PlayerLearningSubtitleState.setUiVisible(true)
+                    exoPlayer.playWhenReady = latestPlayWhenReady.value
+                }
                 Lifecycle.Event.ON_STOP -> {
+                    PlayerLearningSubtitleState.setUiVisible(false)
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
@@ -2614,6 +2621,13 @@ private fun LibmpvPlayerSurface(
     DisposableEffect(lifecycleOwner, nowPlayingController) {
         val activity = context.findActivity()
         val observer = LifecycleEventObserver { _, event ->
+            // Engine-side visibility signal for the learning pipeline (see the
+            // ExoPlayer observer): set before the view check so it always fires.
+            when (event) {
+                Lifecycle.Event.ON_START -> PlayerLearningSubtitleState.setUiVisible(true)
+                Lifecycle.Event.ON_STOP -> PlayerLearningSubtitleState.setUiVisible(false)
+                else -> Unit
+            }
             val view = playerViewRef ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_START -> view.setPaused(!latestPlayWhenReady.value)

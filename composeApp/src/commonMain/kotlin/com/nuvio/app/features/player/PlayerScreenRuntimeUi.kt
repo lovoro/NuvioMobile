@@ -454,7 +454,11 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             }
         }
 
-        if (playerSettingsUiState.landscapeLearningModeEnabled && !learningMode && !isInPip) {
+        // Lock screen unloads the learning UI entirely: even with the frame
+        // loop paused, a composed panel keeps recomposing on cue publishes,
+        // and that work starves lock-screen torrent playback. It recomposes
+        // on return and re-aligns to the current cue.
+        if (isPlayerUiVisible && playerSettingsUiState.landscapeLearningModeEnabled && !learningMode && !isInPip) {
             LandscapeLearningSubtitleOverlay(
                 cues = PlayerLearningSubtitleState.cues,
                 positionMs = displayedLearningPositionMs,
@@ -467,7 +471,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             )
         }
 
-        if (learningMode && fold == null && !isInPip) {
+        if (isPlayerUiVisible && learningMode && fold == null && !isInPip) {
             LearningSubtitlePanel(
                 translationService = resolveLearningTranslationServiceLetter(addonsUiState.addons),
                 cues = PlayerLearningSubtitleState.cues,
