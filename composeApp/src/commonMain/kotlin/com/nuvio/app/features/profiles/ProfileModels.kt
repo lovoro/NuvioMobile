@@ -51,7 +51,8 @@ data class ProfileState(
     val activeProfile: NuvioProfile? = null,
     val isLoaded: Boolean = false,
     val hasEverSelectedProfile: Boolean = false,
-    val rememberLastProfileEnabled: Boolean = false,
+    // Fork default on (see StoredProfilePayload): auto-enter last profile.
+    val rememberLastProfileEnabled: Boolean = true,
 )
 
 @Serializable

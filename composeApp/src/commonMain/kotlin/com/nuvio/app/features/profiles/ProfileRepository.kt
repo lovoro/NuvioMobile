@@ -64,7 +64,10 @@ private data class StoredProfilePayload(
     val userId: String,
     val activeProfileIndex: Int = 1,
     val hasEverSelectedProfile: Boolean = false,
-    val rememberLastProfileEnabled: Boolean = false,
+    // Fork default: remember the last profile so a fresh install (the user
+    // reinstalls every build, wiping local settings) auto-enters it after
+    // the first selection instead of asking on every launch.
+    val rememberLastProfileEnabled: Boolean = true,
     val profiles: List<NuvioProfile> = emptyList(),
 )
 
