@@ -223,13 +223,13 @@ object PlayerLearningSubtitleState {
     var lockDiagMessage by mutableStateOf<String?>(null)
         private set
     private val lockDiagLock = Any()
-    private var lockDiagStart: TimeMark? = null
+    private var lockDiagStart: TimeSource.Monotonic.ValueTimeMark? = null
     private var lockDiagSnapshotCount = 0
     private var lockDiagPublishCount = 0
     private var lockDiagFrameCount = 0
     private var lockDiagMinBufferedAheadMs = Long.MAX_VALUE
     private var lockDiagMaxSnapshotGapMs = 0L
-    private var lockDiagLastSnapshot: TimeMark? = null
+    private var lockDiagLastSnapshot: TimeSource.Monotonic.ValueTimeMark? = null
     private var lockDiagMemoryAtLock = ""
 
     fun lockDiagBegin(memory: String) {
