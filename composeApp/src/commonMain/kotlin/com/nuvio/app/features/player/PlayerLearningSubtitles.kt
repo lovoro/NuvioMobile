@@ -209,6 +209,31 @@ object PlayerLearningSubtitleState {
 
     fun setUiVisible(visible: Boolean) {
         uiVisibleState.value = visible
+        if (visible) flushDeferredPublishes()
+    }
+
+    // While the UI is hidden, publish funnels stash their inputs instead of
+    // re-merging and re-normalizing the whole cue list on every captured cue
+    // (hundreds of times per lock-screen session, competing with audio on a
+    // throttled SoC). Capture bookkeeping itself keeps running, so no cues
+    // are lost; the latest stashed state publishes once on return.
+    private var deferredCombinedLive: List<LearningSubtitleCue>? = null
+    private var deferredAppendCues: MutableList<LearningSubtitleCue>? = null
+    private var deferredUpdateCues: List<LearningSubtitleCue>? = null
+
+    private fun flushDeferredPublishes() {
+        val update = deferredUpdateCues
+        val appends = deferredAppendCues
+        val combined = deferredCombinedLive
+        deferredUpdateCues = null
+        deferredAppendCues = null
+        deferredCombinedLive = null
+        if (update != null) {
+            update(update)
+            return
+        }
+        if (!appends.isNullOrEmpty()) appendPartialCues(appends)
+        if (combined != null) publishCombined(combined)
     }
 
     suspend fun awaitUiVisible() {
@@ -702,6 +727,10 @@ object PlayerLearningSubtitleState {
     }
 
     private fun publishCombined(live: List<LearningSubtitleCue>) {
+        if (!uiVisibleState.value) {
+            deferredCombinedLive = live
+            return
+        }
         lockDiagPublish()
         cues = applyManualMergePairing(mergeCueLists(live, prefetchedCues))
         refreshTranslationProgress()
@@ -952,9 +981,13 @@ object PlayerLearningSubtitleState {
         }
         val newlyVisibleTexts = visibleTexts.filter { it !in activeLiveCues }
         newlyVisibleTexts.forEach { text -> activeLiveCues[text] = timeMs }
-        enqueueRealtimeTranslations(newlyVisibleTexts.map { text ->
-            LearningSubtitleCue(timeMs, timeMs + 1_500L, text)
-        })
+        // Realtime translation is network + merge work for a panel nobody can
+        // see while locked; skip it and let cache restore fill in on return.
+        if (uiVisibleState.value) {
+            enqueueRealtimeTranslations(newlyVisibleTexts.map { text ->
+                LearningSubtitleCue(timeMs, timeMs + 1_500L, text)
+            })
+        }
         val activeSnapshot = activeLiveCues.map { (text, startMs) ->
             LearningSubtitleCue(startMs, maxOf(timeMs + 1_500L, startMs + 1_500L), text)
         }
@@ -1007,6 +1040,12 @@ object PlayerLearningSubtitleState {
      */
     fun appendPartialCues(newCues: List<LearningSubtitleCue>) {
         if (completeExtractionLoaded || newCues.isEmpty()) return
+        if (!uiVisibleState.value) {
+            val pending = deferredAppendCues ?: mutableListOf<LearningSubtitleCue>()
+                .also { deferredAppendCues = it }
+            pending.addAll(newCues)
+            return
+        }
         lockDiagPublish()
         val validNewCues = newCues
             .map { cue -> cue.copy(
@@ -1049,6 +1088,10 @@ object PlayerLearningSubtitleState {
     }
 
     fun update(newCues: List<LearningSubtitleCue>) {
+        if (!uiVisibleState.value) {
+            deferredUpdateCues = newCues
+            return
+        }
         lockDiagPublish()
         invalidatePartialCueIndex()
         isLiveCapture = false
@@ -1065,6 +1108,9 @@ object PlayerLearningSubtitleState {
     }
 
     fun clear() {
+        deferredCombinedLive = null
+        deferredAppendCues = null
+        deferredUpdateCues = null
         invalidatePartialCueIndex()
         resetRealtimeTranslationQueue(clearAction = true)
         setManualTranslationAction(null)
