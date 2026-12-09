@@ -1312,8 +1312,10 @@ private data class LearningSubtitleWord(
 /**
  * Recognizes the shape of common SDH annotations without maintaining a vocabulary list.
  * Multi-word annotations are conventionally lowercase (for example "speaking softly");
- * a capitalized single word (for example "Chuckles") is also accepted. A normal sentence
- * such as "[I don't know]" is therefore not mistaken for an annotation.
+ * a capitalized single word (for example "Chuckles") is also accepted. Language tags
+ * start lowercase and name a capitalized language (for example "in Sindarin",
+ * "speaking Elvish"). A normal sentence such as "[I don't know]" is therefore not
+ * mistaken for an annotation.
  */
 private fun isSubtitleAnnotation(match: String): Boolean {
     val content = match.drop(1).dropLast(1).trim()
@@ -1321,7 +1323,15 @@ private fun isSubtitleAnnotation(match: String): Boolean {
     val words = Regex("[\\p{L}]+(?:['’\\-][\\p{L}]+)*").findAll(content).map { it.value }.toList()
     if (words.isEmpty() || words.size > 8) return false
     val lettersOnly = content.filter { it.isLetter() }
-    return lettersOnly == lettersOnly.lowercase() || words.size == 1
+    if (lettersOnly == lettersOnly.lowercase() || words.size == 1) return true
+    // Language-tag shape: first word lowercase, the rest capitalized or
+    // lowercase, no contractions ("in Sindarin", "whispering in Spanish").
+    return words.first() == words.first().lowercase() &&
+        words.none { '\'' in it || '’' in it } &&
+        words.drop(1).all { word ->
+            word == word.lowercase() ||
+                (word.first().isUpperCase() && word.drop(1) == word.drop(1).lowercase())
+        }
 }
 
 /** Finds lexical words rather than treating every non-whitespace token as a word. */
