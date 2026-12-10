@@ -120,6 +120,9 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -1987,6 +1990,7 @@ private fun LearningSubtitlePanel(
     var repeatJob by remember { mutableStateOf<Job?>(null) }
     var repeatCueStartMs by remember { mutableStateOf<Long?>(null) }
     val repeatCue = repeatCueStartMs?.let { startMs -> cues.firstOrNull { it.startTimeMs == startMs } }
+    var tappedWordToken by remember { mutableStateOf<String?>(null) }
     val currentLineNumber = displayLineIndex?.let { (it + 1).coerceIn(1, cues.size) } ?: 0
 
     // One effect owns every list scroll. Resolve against the latest cues and retain only
@@ -2303,6 +2307,10 @@ private fun LearningSubtitlePanel(
                                                 color = if (wordIsActive) Color(0xFF3978C5) else Color.Transparent,
                                                 shape = RoundedCornerShape(7.dp),
                                             )
+                                            .clickable(enabled = lineIsHighlightable) {
+                                                onPause()
+                                                tappedWordToken = match.value
+                                            }
                                             .padding(horizontal = 2.dp, vertical = 0.dp),
                                     ) {
                                         Text(
@@ -2515,6 +2523,167 @@ private fun LearningSubtitlePanel(
         }
         Spacer(Modifier.height(2.dp))
         toolbarContent()
+    }
+
+    tappedWordToken?.let { token ->
+        WordLookupDialog(token = token, onDismiss = { tappedWordToken = null })
+    }
+}
+
+/**
+ * Tap-a-word dictionary card. Fields follow the reference layout the user
+ * chose (syllable split above the plain word, phonetic, pronunciation,
+ * Chinese and English definitions); styling follows this panel's own cards.
+ * The save-to-wordbook button is placed but not wired yet.
+ */
+@Composable
+private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
+    var entry by remember(token) { mutableStateOf<WordDictionaryEntry?>(null) }
+    var lookupDone by remember(token) { mutableStateOf(false) }
+    LaunchedEffect(token) {
+        entry = withContext(Dispatchers.Default) { WordDictionary.lookup(token) }
+        lookupDone = true
+    }
+    val displayWord = entry?.word ?: WordDictionary.normalizeToken(token)
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFFFFFFFF),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        val split = entry?.syllableSplit?.takeIf { it.isNotBlank() }
+                        if (split != null) {
+                            Text(
+                                text = split,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color(0xFF25282D),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            text = displayWord,
+                            style = if (split != null) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.headlineSmall
+                            },
+                            color = if (split != null) Color(0xFF50545B) else Color(0xFF25282D),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFFF3F4F6))
+                            .clickable { WordSpeaker.speak(displayWord) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = "发音",
+                            tint = Color(0xFF343A43),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                val phonetic = entry?.phonetic?.takeIf { it.isNotBlank() }
+                if (phonetic != null) {
+                    Text(
+                        text = "/$phonetic/",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF50545B),
+                    )
+                }
+                when {
+                    !lookupDone -> Text(
+                        text = "查询中…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF9299A3),
+                    )
+                    entry == null -> Text(
+                        text = "词典未收录这个词",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF9299A3),
+                    )
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFFF3F4F6))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "常用释义",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9299A3),
+                            )
+                            Text(
+                                text = entry!!.translation,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color(0xFF25282D),
+                            )
+                            if (entry!!.definition.isNotBlank()) {
+                                Text(
+                                    text = "英文释义",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9299A3),
+                                )
+                                Text(
+                                    text = entry!!.definition,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFF50545B),
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF3F4F6))
+                            .clickable { onDismiss() }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "取消",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color(0xFF343A43),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFB8C9DC))
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "保存生词",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color(0xFFFFFFFF),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
