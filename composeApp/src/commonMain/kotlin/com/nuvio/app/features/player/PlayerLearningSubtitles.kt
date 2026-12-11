@@ -349,7 +349,7 @@ object PlayerLearningSubtitleState {
                 "轮询$lockDiagSnapshotCount/$expectedSnapshots " +
                 "最大间隔${lockDiagMaxSnapshotGapMs}ms 缓冲最低${minBufferSec}s " +
                 "发布$lockDiagPublishCount 帧$lockDiagFrameCount " +
-                "捕获$lockDiagCaptureCount 末条$lastCaptureSec 解锁放出$lockDiagFlushedCueCount条 " +
+                "捕获$lockDiagCaptureCount 末条$lastCaptureSec 解锁放出${lockDiagFlushedCueCount}条 " +
                 "内存$lockDiagMemoryAtLock→$memory 进程未重启"
         }
     }
