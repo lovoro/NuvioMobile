@@ -20,23 +20,32 @@ internal fun Modifier.playerSurfaceTapGestures(
     activateHoldToSpeedState: State<() -> Unit>,
     deactivateHoldToSpeedState: State<() -> Unit>,
     revealLockedOverlayState: State<() -> Unit>,
+    gestureAreaHeightPx: Float? = null,
 ): Modifier =
-    pointerInput(layoutSize, playbackGesturesEnabled) {
+    pointerInput(layoutSize, playbackGesturesEnabled, gestureAreaHeightPx) {
+        // Taps below the video area belong to the content there (for example
+        // the learning subtitle panel): they must not toggle the controls or
+        // seek. This mirrors the drag-gesture guard in
+        // playerSurfaceDragGestures.
+        val isOutsideVideoArea: (Offset) -> Boolean =
+            { offset -> gestureAreaHeightPx != null && offset.y > gestureAreaHeightPx }
         detectTapGestures(
             onPress = {
                 tryAwaitRelease()
                 deactivateHoldToSpeedState.value()
             },
-            onTap = { offset -> onSurfaceTap.value(offset) },
+            onTap = { offset -> if (!isOutsideVideoArea(offset)) onSurfaceTap.value(offset) },
             onDoubleTap = if (playbackGesturesEnabled) {
-                { offset -> onSurfaceDoubleTap.value(offset) }
+                { offset -> if (!isOutsideVideoArea(offset)) onSurfaceDoubleTap.value(offset) }
             } else null,
             onLongPress = if (playbackGesturesEnabled) {
-                {
-                    if (playerControlsLockedState.value) {
-                        revealLockedOverlayState.value()
-                    } else {
-                        activateHoldToSpeedState.value()
+                { offset ->
+                    if (!isOutsideVideoArea(offset)) {
+                        if (playerControlsLockedState.value) {
+                            revealLockedOverlayState.value()
+                        } else {
+                            activateHoldToSpeedState.value()
+                        }
                     }
                 }
             } else null,

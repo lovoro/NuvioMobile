@@ -339,6 +339,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 activateHoldToSpeedState = gestureCallbacks.activateHoldToSpeed,
                 deactivateHoldToSpeedState = gestureCallbacks.deactivateHoldToSpeed,
                 revealLockedOverlayState = gestureCallbacks.revealLockedOverlay,
+                gestureAreaHeightPx = dragGestureAreaHeightPx,
             )
             .playerSurfaceDragGestures(
                 gestureController = gestureController,
