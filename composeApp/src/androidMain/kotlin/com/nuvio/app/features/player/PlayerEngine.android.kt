@@ -1937,8 +1937,10 @@ private fun ExoPlayerSurface(
                     // Engine-side visibility signal for the learning pipeline:
                     // composition-independent, so lock-screen pauses engage
                     // even if recomposition is parked.
-                    lockDiagConsumeMarker(context)
+                    // Flush deferred publishes before the lock diagnostic is
+                    // summarised, so its flushed-cue count is included.
                     PlayerLearningSubtitleState.setUiVisible(true)
+                    lockDiagConsumeMarker(context)
                     exoPlayer.playWhenReady = latestPlayWhenReady.value
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -2634,8 +2636,8 @@ private fun LibmpvPlayerSurface(
             // ExoPlayer observer): set before the view check so it always fires.
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    lockDiagConsumeMarker(context)
                     PlayerLearningSubtitleState.setUiVisible(true)
+                    lockDiagConsumeMarker(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     PlayerLearningSubtitleState.setUiVisible(false)

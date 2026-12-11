@@ -229,11 +229,18 @@ object PlayerLearningSubtitleState {
         deferredAppendCues = null
         deferredCombinedLive = null
         if (update != null) {
+            lockDiagFlush(update.size)
             update(update)
             return
         }
-        if (!appends.isNullOrEmpty()) appendPartialCues(appends)
-        if (combined != null) publishCombined(combined)
+        if (!appends.isNullOrEmpty()) {
+            lockDiagFlush(appends.size)
+            appendPartialCues(appends)
+        }
+        if (combined != null) {
+            lockDiagFlush(combined.size)
+            publishCombined(combined)
+        }
     }
 
     suspend fun awaitUiVisible() {
@@ -252,6 +259,9 @@ object PlayerLearningSubtitleState {
     private var lockDiagSnapshotCount = 0
     private var lockDiagPublishCount = 0
     private var lockDiagFrameCount = 0
+    private var lockDiagCaptureCount = 0
+    private var lockDiagLastCapturePositionMs = -1L
+    private var lockDiagFlushedCueCount = 0
     private var lockDiagMinBufferedAheadMs = Long.MAX_VALUE
     private var lockDiagMaxSnapshotGapMs = 0L
     private var lockDiagLastSnapshot: TimeSource.Monotonic.ValueTimeMark? = null
@@ -263,6 +273,9 @@ object PlayerLearningSubtitleState {
             lockDiagSnapshotCount = 0
             lockDiagPublishCount = 0
             lockDiagFrameCount = 0
+            lockDiagCaptureCount = 0
+            lockDiagLastCapturePositionMs = -1L
+            lockDiagFlushedCueCount = 0
             lockDiagMinBufferedAheadMs = Long.MAX_VALUE
             lockDiagMaxSnapshotGapMs = 0L
             lockDiagLastSnapshot = null
@@ -298,6 +311,23 @@ object PlayerLearningSubtitleState {
         }
     }
 
+    /** Live-capture callback (TextOutput) reached the learning state. */
+    fun lockDiagCapture(positionMs: Long) {
+        synchronized(lockDiagLock) {
+            if (lockDiagStart != null) {
+                lockDiagCaptureCount++
+                lockDiagLastCapturePositionMs = positionMs
+            }
+        }
+    }
+
+    /** Cues released by the unlock flush (deferred appends + combined). */
+    fun lockDiagFlush(cueCount: Int) {
+        synchronized(lockDiagLock) {
+            lockDiagFlushedCueCount += cueCount
+        }
+    }
+
     fun lockDiagEnd(memory: String) {
         synchronized(lockDiagLock) {
             val start = lockDiagStart ?: return
@@ -310,10 +340,16 @@ object PlayerLearningSubtitleState {
             } else {
                 lockDiagMinBufferedAheadMs / 1_000L
             }
+            val lastCaptureSec = if (lockDiagLastCapturePositionMs < 0L) {
+                "无"
+            } else {
+                "${lockDiagLastCapturePositionMs / 1_000L}s"
+            }
             lockDiagMessage = "锁屏诊断 时长${lockedMs / 1_000L}s " +
                 "轮询$lockDiagSnapshotCount/$expectedSnapshots " +
                 "最大间隔${lockDiagMaxSnapshotGapMs}ms 缓冲最低${minBufferSec}s " +
                 "发布$lockDiagPublishCount 帧$lockDiagFrameCount " +
+                "捕获$lockDiagCaptureCount 末条$lastCaptureSec 解锁放出$lockDiagFlushedCueCount条 " +
                 "内存$lockDiagMemoryAtLock→$memory 进程未重启"
         }
     }
@@ -971,6 +1007,7 @@ object PlayerLearningSubtitleState {
     fun captureLiveCueGroup(texts: List<String>, positionMs: Long) {
         if (completeExtractionLoaded) return
         val timeMs = positionMs.coerceAtLeast(0L)
+        lockDiagCapture(timeMs)
         val visibleTexts = texts.map(::normalizeLearningSubtitleText).filter { it.isNotEmpty() }.distinct()
         val visibleSet = visibleTexts.toSet()
         activeLiveCues.toMap().forEach { (text, startMs) ->
