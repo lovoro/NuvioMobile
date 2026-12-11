@@ -68,6 +68,7 @@ internal object WordDictionary {
     fun normalizeToken(token: String): String =
         token.trim()
             .trim { !it.isLetter() && it != '\'' && it != '-' }
+            .trim('-')
             .lowercase()
             .removeSuffix("'s")
             .removeSuffix("’s")
