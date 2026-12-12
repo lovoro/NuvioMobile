@@ -550,9 +550,71 @@ internal fun findPersistedAddonSubtitle(
         }?.let { return it }
     }
     if (savedAddonName != null && providerCandidates.isNotEmpty()) {
-        return providerCandidates.singleOrNull()
+        providerCandidates.singleOrNull()?.let { return it }
     }
-    return candidates.singleOrNull()
+    candidates.singleOrNull()?.let { return it }
+
+    // Ranked fallback: addons that return many same-language subtitles per
+    // episode (OpenSubtitles-style) never satisfy the unique-match rules
+    // above because ids and labels change every episode. Score the
+    // same-provider, same-language candidates by variant tag, AI flag and
+    // title similarity (episode tokens stripped, so the release name is
+    // compared) and restore the best one instead of giving up.
+    val rankedPool = when {
+        savedAddonId != null -> candidates.filter { it.addonId == savedAddonId }
+        providerCandidates.isNotEmpty() -> providerCandidates
+        else -> candidates
+    }
+    if (rankedPool.isEmpty()) return null
+    val savedTitleTokens = subtitleTitleTokens(preference.addonSubtitleTitle)
+    val scored = rankedPool.map { subtitle ->
+        var score = 0
+        val savedTag = preference.addonSubtitleLanguageTag
+        if (savedTag != null && subtitle.languageTag?.storageKey() == savedTag) score += 40
+        val savedAi = preference.addonSubtitleAiTranslated
+        if (savedAi != null) {
+            score += if (subtitle.aiTranslated == savedAi) 10 else -10
+        }
+        if (savedTitleTokens.isNotEmpty()) {
+            val tokens = subtitleTitleTokens(subtitle.title)
+            if (tokens.isNotEmpty()) {
+                val overlap = savedTitleTokens.intersect(tokens).size
+                score += overlap * 50 / maxOf(savedTitleTokens.size, tokens.size)
+            }
+        }
+        subtitle to score
+    }
+    val best = scored.maxByOrNull { it.second } ?: return null
+    return if (best.second > 0) best.first else rankedPool.firstOrNull()
+}
+
+/** Stable storage key for a subtitle variant tag (simplified/traditional/…). */
+internal fun AddonSubtitleLanguageTag.storageKey(): String = when (this) {
+    AddonSubtitleLanguageTag.Simplified -> "simplified"
+    AddonSubtitleLanguageTag.Traditional -> "traditional"
+    AddonSubtitleLanguageTag.Bilingual -> "bilingual"
+    AddonSubtitleLanguageTag.HongKong -> "hong_kong"
+    AddonSubtitleLanguageTag.Macao -> "macao"
+    AddonSubtitleLanguageTag.Brazil -> "brazil"
+    AddonSubtitleLanguageTag.Portugal -> "portugal"
+    AddonSubtitleLanguageTag.LatinAmerica -> "latin_america"
+    is AddonSubtitleLanguageTag.Raw -> "raw:" + text.lowercase()
+}
+
+/**
+ * Release-name tokens of a subtitle title with season/episode markers and
+ * numbers removed, so "Gravity.Falls.S01E02" and "Gravity.Falls.S01E03"
+ * compare as the same release.
+ */
+private fun subtitleTitleTokens(title: String?): Set<String> {
+    if (title.isNullOrBlank()) return emptySet()
+    return title.lowercase()
+        .replace(Regex("""s\d{1,2}e\d{1,3}"""), " ")
+        .replace(Regex("""\d{1,2}x\d{1,3}"""), " ")
+        .replace(Regex("""第\s*\d+\s*[集话話期]"""), " ")
+        .split(Regex("""[^a-z0-9\u4e00-\u9fff]+"""))
+        .filter { token -> token.isNotBlank() && token.any { !it.isDigit() } }
+        .toSet()
 }
 
 internal fun findPersistedSubtitleTrackIndex(

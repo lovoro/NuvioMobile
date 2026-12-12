@@ -105,6 +105,9 @@ internal fun PlayerScreenRuntime.persistInternalSubtitlePreference(track: Subtit
             addonSubtitleAddonName = null,
             addonSubtitleAddonId = null,
             addonSubtitleLabel = null,
+            addonSubtitleTitle = null,
+            addonSubtitleLanguageTag = null,
+            addonSubtitleAiTranslated = null,
         )
     }
 }
@@ -156,6 +159,9 @@ internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonS
             addonSubtitleAddonName = subtitle.addonName,
             addonSubtitleAddonId = subtitle.addonId,
             addonSubtitleLabel = subtitle.label,
+            addonSubtitleTitle = subtitle.title,
+            addonSubtitleLanguageTag = subtitle.languageTag?.storageKey(),
+            addonSubtitleAiTranslated = subtitle.aiTranslated,
             subtitleIsForced = null,
         )
     }

@@ -13,6 +13,9 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val addonSubtitleAddonNameKey = "addon_subtitle_addon_name"
     private const val addonSubtitleAddonIdKey = "addon_subtitle_addon_id"
     private const val addonSubtitleLabelKey = "addon_subtitle_label"
+    private const val addonSubtitleTitleKey = "addon_subtitle_title"
+    private const val addonSubtitleLanguageTagKey = "addon_subtitle_language_tag"
+    private const val addonSubtitleAiTranslatedKey = "addon_subtitle_ai_translated"
     private const val audioLanguageKey = "audio_language"
     private const val audioNameKey = "audio_name"
     private const val audioTrackIdKey = "audio_track_id"
@@ -32,6 +35,9 @@ internal actual object PlayerTrackPreferenceStorage {
             addonSubtitleAddonName = loadString(addonSubtitleAddonNameKey, id),
             addonSubtitleAddonId = loadString(addonSubtitleAddonIdKey, id),
             addonSubtitleLabel = loadString(addonSubtitleLabelKey, id),
+            addonSubtitleTitle = loadString(addonSubtitleTitleKey, id),
+            addonSubtitleLanguageTag = loadString(addonSubtitleLanguageTagKey, id),
+            addonSubtitleAiTranslated = loadBoolean(addonSubtitleAiTranslatedKey, id),
             audioLanguage = loadString(audioLanguageKey, id),
             audioName = loadString(audioNameKey, id),
             audioTrackId = loadString(audioTrackIdKey, id),
@@ -66,6 +72,9 @@ internal actual object PlayerTrackPreferenceStorage {
         saveOptionalString(addonSubtitleAddonNameKey, id, preference.addonSubtitleAddonName)
         saveOptionalString(addonSubtitleAddonIdKey, id, preference.addonSubtitleAddonId)
         saveOptionalString(addonSubtitleLabelKey, id, preference.addonSubtitleLabel)
+        saveOptionalString(addonSubtitleTitleKey, id, preference.addonSubtitleTitle)
+        saveOptionalString(addonSubtitleLanguageTagKey, id, preference.addonSubtitleLanguageTag)
+        saveOptionalBoolean(addonSubtitleAiTranslatedKey, id, preference.addonSubtitleAiTranslated)
         saveOptionalString(audioLanguageKey, id, preference.audioLanguage)
         saveOptionalString(audioNameKey, id, preference.audioName)
         saveOptionalString(audioTrackIdKey, id, preference.audioTrackId)

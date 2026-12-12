@@ -15,6 +15,9 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val addonSubtitleAddonNameKey = "addon_subtitle_addon_name"
     private const val addonSubtitleAddonIdKey = "addon_subtitle_addon_id"
     private const val addonSubtitleLabelKey = "addon_subtitle_label"
+    private const val addonSubtitleTitleKey = "addon_subtitle_title"
+    private const val addonSubtitleLanguageTagKey = "addon_subtitle_language_tag"
+    private const val addonSubtitleAiTranslatedKey = "addon_subtitle_ai_translated"
     private const val audioLanguageKey = "audio_language"
     private const val audioNameKey = "audio_name"
     private const val audioTrackIdKey = "audio_track_id"
@@ -40,6 +43,9 @@ internal actual object PlayerTrackPreferenceStorage {
             addonSubtitleAddonName = loadString(addonSubtitleAddonNameKey, id),
             addonSubtitleAddonId = loadString(addonSubtitleAddonIdKey, id),
             addonSubtitleLabel = loadString(addonSubtitleLabelKey, id),
+            addonSubtitleTitle = loadString(addonSubtitleTitleKey, id),
+            addonSubtitleLanguageTag = loadString(addonSubtitleLanguageTagKey, id),
+            addonSubtitleAiTranslated = loadBoolean(addonSubtitleAiTranslatedKey, id),
             audioLanguage = loadString(audioLanguageKey, id),
             audioName = loadString(audioNameKey, id),
             audioTrackId = loadString(audioTrackIdKey, id),
@@ -75,6 +81,9 @@ internal actual object PlayerTrackPreferenceStorage {
             putOptionalString(addonSubtitleAddonNameKey, id, preference.addonSubtitleAddonName)
             putOptionalString(addonSubtitleAddonIdKey, id, preference.addonSubtitleAddonId)
             putOptionalString(addonSubtitleLabelKey, id, preference.addonSubtitleLabel)
+            putOptionalString(addonSubtitleTitleKey, id, preference.addonSubtitleTitle)
+            putOptionalString(addonSubtitleLanguageTagKey, id, preference.addonSubtitleLanguageTag)
+            putOptionalBoolean(addonSubtitleAiTranslatedKey, id, preference.addonSubtitleAiTranslated)
             putOptionalString(audioLanguageKey, id, preference.audioLanguage)
             putOptionalString(audioNameKey, id, preference.audioName)
             putOptionalString(audioTrackIdKey, id, preference.audioTrackId)
