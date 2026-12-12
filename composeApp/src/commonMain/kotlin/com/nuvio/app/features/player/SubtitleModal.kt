@@ -458,8 +458,14 @@ internal fun SubtitleOptionRow(
         is SubtitleSelectionOption.Addon -> {
             formatBadge = option.subtitle.formatBadge
             sourceLabel = option.subtitle.addonName ?: stringResource(Res.string.addon_title)
-            title = option.subtitle.title ?: languageLabelForCode(option.subtitle.language)
-            metadata = (option.subtitle.label ?: option.subtitle.display).takeIf { it.isNotBlank() && it != title }
+            // Release names are long; the group is the part that tells
+            // same-language entries apart, so it leads and the full
+            // release name goes to the small metadata line.
+            title = option.subtitle.releaseGroup?.takeIf { it.isNotBlank() }
+                ?: option.subtitle.title
+                ?: languageLabelForCode(option.subtitle.language)
+            metadata = (option.subtitle.releaseName ?: option.subtitle.label ?: option.subtitle.display)
+                .takeIf { it.isNotBlank() && it != title }
             languageTag = option.subtitle.languageTag
             aiTranslated = option.subtitle.aiTranslated
         }
