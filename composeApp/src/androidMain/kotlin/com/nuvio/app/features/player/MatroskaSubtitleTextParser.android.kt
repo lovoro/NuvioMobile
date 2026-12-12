@@ -103,7 +103,12 @@ internal object MatroskaSubtitleTextParser {
     private fun decodePayloadText(payload: ByteArray): String {
         val utf8 = payload.toString(Charsets.UTF_8)
         val utf8Damage = utf8.count { it == '\uFFFD' }
-        if (utf8Damage == 0) return utf8
+        // A UTF-8 payload with a few bad bytes (often inside ASS tags) must
+        // stay UTF-8: re-decoding it as GB18030 yields zero replacement
+        // characters but turns every Chinese character into mojibake.
+        // Only fall back when UTF-8 damage is widespread, which is what a
+        // genuinely GBK/Big5 payload looks like.
+        if (utf8Damage == 0 || utf8Damage * 20 < utf8.length) return utf8
         var best = utf8
         var bestDamage = utf8Damage
         for (name in listOf("GB18030", "Big5")) {
