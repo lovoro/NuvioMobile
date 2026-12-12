@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1939,6 +1941,7 @@ private fun rememberSmoothLearningPositionMs(
     return smoothPositionMs
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearningSubtitlePanel(
     translationService: String,
@@ -1992,6 +1995,8 @@ private fun LearningSubtitlePanel(
     var repeatCueStartMs by remember { mutableStateOf<Long?>(null) }
     val repeatCue = repeatCueStartMs?.let { startMs -> cues.firstOrNull { it.startTimeMs == startMs } }
     var tappedWordToken by remember { mutableStateOf<String?>(null) }
+    var copyMenuCueKey by remember { mutableStateOf<String?>(null) }
+    val clipboardManager = LocalClipboardManager.current
     val currentLineNumber = displayLineIndex?.let { (it + 1).coerceIn(1, cues.size) } ?: 0
 
     // One effect owns every list scroll. Resolve against the latest cues and retain only
@@ -2153,6 +2158,7 @@ private fun LearningSubtitlePanel(
                     items = cues,
                     key = { _, cue -> "${cue.startTimeMs}-${cue.endTimeMs}-${cue.text}" },
                 ) { index, cue ->
+                    val cueKey = "${cue.startTimeMs}-${cue.endTimeMs}-${cue.text}"
                     val subtitleLines = cue.displayText.lines().filter { it.isNotBlank() }
                     // displayText always appends the translation after the source text.
                     // Lines that belong to the translation always take the translation
@@ -2201,15 +2207,53 @@ private fun LearningSubtitlePanel(
                                 color = if (index == activeIndex) Color(0xFFB8C9DC) else Color(0xFFE1E3E7),
                                 shape = RoundedCornerShape(20.dp),
                             )
-                            .clickable {
-                                repeatJob?.cancel()
-                                repeatJob = null
-                                repeatCueStartMs = cue.startTimeMs
-                                onCueClick(cue)
-                            }
+                            .combinedClickable(
+                                onClick = {
+                                    repeatJob?.cancel()
+                                    repeatJob = null
+                                    repeatCueStartMs = cue.startTimeMs
+                                    onCueClick(cue)
+                                },
+                                onLongClick = {
+                                    if (cue.imagePath == null) copyMenuCueKey = cueKey
+                                },
+                            )
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = copyMenuCueKey == cueKey,
+                            onDismissRequest = { copyMenuCueKey = null },
+                        ) {
+                            val translationForCopy = cue.translationText
+                                ?.let(::normalizeLearningSubtitleText)
+                                ?.takeIf(String::isNotBlank)
+                            Row(modifier = Modifier.padding(horizontal = 4.dp)) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(cue.displayText))
+                                        copyMenuCueKey = null
+                                    },
+                                ) { Text("复制双语") }
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        clipboardManager.setText(
+                                            AnnotatedString(normalizeLearningSubtitleText(cue.text)),
+                                        )
+                                        copyMenuCueKey = null
+                                    },
+                                ) { Text("复制原文") }
+                                androidx.compose.material3.TextButton(
+                                    enabled = translationForCopy != null,
+                                    onClick = {
+                                        translationForCopy?.let {
+                                            clipboardManager.setText(AnnotatedString(it))
+                                        }
+                                        copyMenuCueKey = null
+                                    },
+                                ) { Text("复制译文") }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2308,10 +2352,16 @@ private fun LearningSubtitlePanel(
                                                 color = if (wordIsActive) Color(0xFF3978C5) else Color.Transparent,
                                                 shape = RoundedCornerShape(7.dp),
                                             )
-                                            .clickable(enabled = lineIsHighlightable) {
-                                                onPause()
-                                                tappedWordToken = match.value
-                                            }
+                                            .combinedClickable(
+                                                enabled = lineIsHighlightable,
+                                                onClick = {
+                                                    onPause()
+                                                    tappedWordToken = match.value
+                                                },
+                                                onLongClick = {
+                                                    if (cue.imagePath == null) copyMenuCueKey = cueKey
+                                                },
+                                            )
                                             .padding(horizontal = 2.dp, vertical = 0.dp),
                                     ) {
                                         Text(
