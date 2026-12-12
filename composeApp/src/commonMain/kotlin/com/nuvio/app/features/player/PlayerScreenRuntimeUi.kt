@@ -2224,6 +2224,21 @@ private fun LearningSubtitlePanel(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatLearningSubtitleTime(cue.startTimeMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF386CA8),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "#${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9299A3),
+                            )
                         if (copyMenuCueKey == cueKey) {
                             val translationForCopy = cue.translationText
                                 ?.let(::normalizeLearningSubtitleText)
@@ -2233,7 +2248,7 @@ private fun LearningSubtitlePanel(
                                 alignment = Alignment.TopCenter,
                                 offset = IntOffset(
                                     0,
-                                    with(menuDensity) { (-54).dp.roundToPx() },
+                                    with(menuDensity) { (-58).dp.roundToPx() },
                                 ),
                                 onDismissRequest = { copyMenuCueKey = null },
                                 properties = PopupProperties(focusable = true),
@@ -2264,7 +2279,7 @@ private fun LearningSubtitlePanel(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(percent = 50))
                                                     .clickable(enabled = enabled, onClick = onClick)
-                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp),
                                             )
                                         }
                                         CopyMenuItem("复制双语") {
@@ -2290,21 +2305,6 @@ private fun LearningSubtitlePanel(
                                 }
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = formatLearningSubtitleTime(cue.startTimeMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF386CA8),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "#${index + 1}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF9299A3),
-                            )
                         }
                         if (cue.imagePath != null) {
                             // Bitmap (PGS) cue: the subtitle exists only as an image authored
