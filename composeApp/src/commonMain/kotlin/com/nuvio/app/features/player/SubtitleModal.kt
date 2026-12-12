@@ -464,8 +464,10 @@ internal fun SubtitleOptionRow(
             title = option.subtitle.releaseGroup?.takeIf { it.isNotBlank() }
                 ?: option.subtitle.title
                 ?: languageLabelForCode(option.subtitle.language)
-            metadata = (option.subtitle.releaseName ?: option.subtitle.label ?: option.subtitle.display)
-                .takeIf { it.isNotBlank() && it != title }
+            // The id is the stable handle for identifying an entry (e.g.
+            // when discussing a specific subtitle), so it gets the
+            // metadata line instead of the long release name.
+            metadata = option.subtitle.id.takeIf { it.isNotBlank() && it != title }
             languageTag = option.subtitle.languageTag
             aiTranslated = option.subtitle.aiTranslated
         }
