@@ -1419,6 +1419,15 @@ private fun learningSubtitleWords(text: String): List<LearningSubtitleWord> {
             .find(text)
             ?.range
             ?.let(::add)
+        // Titlecase speaker labels are the anime-subtitle convention
+        // ("Swordsman: ...", "Master Jinshi: ..."). One to three
+        // capitalized words and a colon at the cue start, with spoken
+        // text after, are excluded from highlighting and tap lookup;
+        // display and translation keep the label.
+        Regex("""^[ \t]*-?[ \t]*[\p{Lu}][\p{L}'’\-]*(?:[ \t]+[\p{Lu}][\p{L}'’\-]*){0,2}:[ \t]+(?=\p{L})""")
+            .find(text)
+            ?.range
+            ?.let(::add)
     }
     val tokenMatches = Regex("\\S+").findAll(text).toList()
     tokenMatches.forEachIndexed { tokenIndex, tokenMatch ->
