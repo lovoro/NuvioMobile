@@ -111,6 +111,11 @@ internal fun ManualMergeSubtitlePicker(
                 language = option.subtitle.language,
                 label = option.subtitle.title?.takeIf { it.isNotBlank() }
                     ?: languageLabelForCode(option.subtitle.language),
+                addonId = option.subtitle.addonId,
+                addonName = option.subtitle.addonName,
+                title = option.subtitle.title,
+                languageTagKey = option.subtitle.languageTag?.storageKey(),
+                aiTranslated = option.subtitle.aiTranslated,
             )
         }
         option.id to request

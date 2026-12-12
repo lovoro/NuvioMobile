@@ -282,6 +282,7 @@ internal class PlayerScreenRuntime(
     var hasScannedTextTracksOnce by mutableStateOf(false)
     var autoFetchedAddonSubtitlesForKey by mutableStateOf<String?>(null)
     var trackPreferenceRestoreApplied by mutableStateOf(false)
+    var manualMergeRestoreApplied by mutableStateOf(false)
     var subtitleDelayMs by mutableStateOf(0)
     var audioDelayMs by mutableStateOf(0)
     /** Output the audio delay is remembered for; null while that setting is off. */

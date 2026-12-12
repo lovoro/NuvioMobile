@@ -17,12 +17,28 @@ data class PersistedPlayerTrackPreference(
     val audioName: String? = null,
     val audioTrackId: String? = null,
     val subtitleIsForced: Boolean? = null,
+    // Manual-merge combo remembered per series: the second subtitle the
+    // user merged into the learning panel, restored on the next episode.
+    val mergeType: String? = null,
+    val mergeLanguage: String? = null,
+    val mergeLabel: String? = null,
+    val mergeTrackId: String? = null,
+    val mergeAddonId: String? = null,
+    val mergeAddonName: String? = null,
+    val mergeTitle: String? = null,
+    val mergeLanguageTag: String? = null,
+    val mergeAiTranslated: Boolean? = null,
 )
 
 object PersistedSubtitleSelectionType {
     const val INTERNAL = "INTERNAL"
     const val ADDON = "ADDON"
     const val DISABLED = "DISABLED"
+}
+
+object PersistedManualMergeType {
+    const val EMBEDDED = "EMBEDDED"
+    const val EXTERNAL = "EXTERNAL"
 }
 
 internal expect object PlayerTrackPreferenceStorage {

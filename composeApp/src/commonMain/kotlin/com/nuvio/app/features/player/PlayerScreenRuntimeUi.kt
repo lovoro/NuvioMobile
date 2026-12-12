@@ -1360,10 +1360,14 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         initialLanguageKey = activeMergeLanguageKey
             ?: PlayerLearningSubtitleState.manualMergeDefaultLanguageKey,
         onMergeTargetPicked = { request, optionId ->
+            persistManualMergePreference(request)
             PlayerLearningSubtitleState.requestManualMergeTarget(request, optionId)
             PlayerLearningSubtitleState.manualMergePickerVisible = false
         },
-        onCancelMerge = { PlayerLearningSubtitleState.requestManualMergeTarget(null) },
+        onCancelMerge = {
+            persistManualMergePreference(null)
+            PlayerLearningSubtitleState.requestManualMergeTarget(null)
+        },
         onDismiss = { PlayerLearningSubtitleState.manualMergePickerVisible = false },
     )
 

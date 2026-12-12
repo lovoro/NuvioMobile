@@ -20,6 +20,15 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val audioNameKey = "audio_name"
     private const val audioTrackIdKey = "audio_track_id"
     private const val subtitleIsForcedKey = "subtitle_is_forced"
+    private const val mergeTypeKey = "merge_type"
+    private const val mergeLanguageKey = "merge_language"
+    private const val mergeLabelKey = "merge_label"
+    private const val mergeTrackIdKey = "merge_track_id"
+    private const val mergeAddonIdKey = "merge_addon_id"
+    private const val mergeAddonNameKey = "merge_addon_name"
+    private const val mergeTitleKey = "merge_title"
+    private const val mergeLanguageTagKey = "merge_language_tag"
+    private const val mergeAiTranslatedKey = "merge_ai_translated"
     private const val subtitleDelayMsKey = "subtitle_delay_ms"
     private const val audioDelayMsKey = "audio_delay_ms"
 
@@ -42,6 +51,15 @@ internal actual object PlayerTrackPreferenceStorage {
             audioName = loadString(audioNameKey, id),
             audioTrackId = loadString(audioTrackIdKey, id),
             subtitleIsForced = loadBoolean(subtitleIsForcedKey, id),
+            mergeType = loadString(mergeTypeKey, id),
+            mergeLanguage = loadString(mergeLanguageKey, id),
+            mergeLabel = loadString(mergeLabelKey, id),
+            mergeTrackId = loadString(mergeTrackIdKey, id),
+            mergeAddonId = loadString(mergeAddonIdKey, id),
+            mergeAddonName = loadString(mergeAddonNameKey, id),
+            mergeTitle = loadString(mergeTitleKey, id),
+            mergeLanguageTag = loadString(mergeLanguageTagKey, id),
+            mergeAiTranslated = loadBoolean(mergeAiTranslatedKey, id),
         )
         return preference.takeIf {
             listOf(
@@ -79,6 +97,15 @@ internal actual object PlayerTrackPreferenceStorage {
         saveOptionalString(audioNameKey, id, preference.audioName)
         saveOptionalString(audioTrackIdKey, id, preference.audioTrackId)
         saveOptionalBoolean(subtitleIsForcedKey, id, preference.subtitleIsForced)
+        saveOptionalString(mergeTypeKey, id, preference.mergeType)
+        saveOptionalString(mergeLanguageKey, id, preference.mergeLanguage)
+        saveOptionalString(mergeLabelKey, id, preference.mergeLabel)
+        saveOptionalString(mergeTrackIdKey, id, preference.mergeTrackId)
+        saveOptionalString(mergeAddonIdKey, id, preference.mergeAddonId)
+        saveOptionalString(mergeAddonNameKey, id, preference.mergeAddonName)
+        saveOptionalString(mergeTitleKey, id, preference.mergeTitle)
+        saveOptionalString(mergeLanguageTagKey, id, preference.mergeLanguageTag)
+        saveOptionalBoolean(mergeAiTranslatedKey, id, preference.mergeAiTranslated)
     }
 
     actual fun loadSubtitleDelayMs(videoId: String): Int? {

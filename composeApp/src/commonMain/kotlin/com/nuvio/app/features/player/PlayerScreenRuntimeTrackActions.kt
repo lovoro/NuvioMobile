@@ -167,6 +167,141 @@ internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonS
     }
 }
 
+/**
+ * Remembers (or clears, when [request] is null) the manual-merge combo for
+ * this series, so the next episode restores the same pairing.
+ */
+internal fun PlayerScreenRuntime.persistManualMergePreference(
+    request: ManualMergeTargetRequest?,
+) {
+    manualMergeRestoreApplied = true
+    updateTrackPreference { current ->
+        when (request) {
+            null -> current.copy(
+                mergeType = null,
+                mergeLanguage = null,
+                mergeLabel = null,
+                mergeTrackId = null,
+                mergeAddonId = null,
+                mergeAddonName = null,
+                mergeTitle = null,
+                mergeLanguageTag = null,
+                mergeAiTranslated = null,
+            )
+            is ManualMergeTargetRequest.Embedded -> current.copy(
+                mergeType = PersistedManualMergeType.EMBEDDED,
+                mergeLanguage = request.language,
+                mergeLabel = request.label,
+                mergeTrackId = request.trackId,
+                mergeAddonId = null,
+                mergeAddonName = null,
+                mergeTitle = null,
+                mergeLanguageTag = null,
+                mergeAiTranslated = null,
+            )
+            is ManualMergeTargetRequest.External -> current.copy(
+                mergeType = PersistedManualMergeType.EXTERNAL,
+                mergeLanguage = request.language,
+                mergeLabel = request.label,
+                mergeTrackId = null,
+                mergeAddonId = request.addonId,
+                mergeAddonName = request.addonName,
+                mergeTitle = request.title,
+                mergeLanguageTag = request.languageTagKey,
+                mergeAiTranslated = request.aiTranslated,
+            )
+        }
+    }
+}
+
+/**
+ * Re-applies the remembered manual-merge combo once the source subtitle is
+ * selected and the target lists are available. Embedded targets match by
+ * language/label; external targets use the same ranked matching as the
+ * remembered addon subtitle. Gives up quietly when no target matches.
+ */
+internal fun PlayerScreenRuntime.restorePersistedManualMergeIfNeeded() {
+    if (manualMergeRestoreApplied) return
+    if (!playerSettingsUiState.learningDataActive) return
+    val preference = PlayerTrackPreferenceStorage.load(parentMetaId)
+    val mergeType = preference?.mergeType
+    if (preference == null || mergeType.isNullOrBlank()) {
+        manualMergeRestoreApplied = true
+        return
+    }
+    // Wait for the source subtitle selection to settle first.
+    if (selectedSubtitleIndex < 0 && selectedAddonSubtitleId.isNullOrBlank()) return
+    if (PlayerLearningSubtitleState.manualMergeTargetLabel != null) {
+        manualMergeRestoreApplied = true
+        return
+    }
+    when (mergeType) {
+        PersistedManualMergeType.EMBEDDED -> {
+            if (!hasScannedTextTracksOnce) return
+            val candidates = subtitleTracks.filter { it.index != selectedSubtitleIndex }
+            val index = findPersistedSubtitleTrackIndex(
+                candidates,
+                PersistedPlayerTrackPreference(
+                    subtitleLanguage = preference.mergeLanguage,
+                    subtitleName = preference.mergeLabel,
+                    subtitleTrackId = preference.mergeTrackId,
+                ),
+            )
+            manualMergeRestoreApplied = true
+            val track = candidates.firstOrNull { it.index == index } ?: return
+            PlayerLearningSubtitleState.requestManualMergeTarget(
+                ManualMergeTargetRequest.Embedded(
+                    trackId = track.id,
+                    language = track.language,
+                    label = track.label,
+                ),
+                SubtitleSelectionOption.BuiltIn(track).id,
+            )
+        }
+        PersistedManualMergeType.EXTERNAL -> {
+            val fetchKey = addonSubtitleFetchKey.takeUnless {
+                activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()
+            }
+            val effectiveFetchKey = buildEffectiveAddonSubtitleFetchKey(
+                fetchKey = fetchKey,
+                isP2p = p2pResolvedSourceUrl != null,
+            )
+            if (effectiveFetchKey != null && autoFetchedAddonSubtitlesForKey != effectiveFetchKey) {
+                return
+            }
+            if (isLoadingAddonSubtitles) return
+            manualMergeRestoreApplied = true
+            val subtitle = findPersistedAddonSubtitle(
+                allAddonSubtitles,
+                PersistedPlayerTrackPreference(
+                    subtitleLanguage = preference.mergeLanguage,
+                    subtitleName = preference.mergeLabel,
+                    addonSubtitleAddonId = preference.mergeAddonId,
+                    addonSubtitleAddonName = preference.mergeAddonName,
+                    addonSubtitleTitle = preference.mergeTitle,
+                    addonSubtitleLanguageTag = preference.mergeLanguageTag,
+                    addonSubtitleAiTranslated = preference.mergeAiTranslated,
+                ),
+            ) ?: return
+            if (subtitle.selectionKey == selectedAddonSubtitleId) return
+            PlayerLearningSubtitleState.requestManualMergeTarget(
+                ManualMergeTargetRequest.External(
+                    url = subtitle.url,
+                    language = subtitle.language,
+                    label = subtitle.title?.takeIf { it.isNotBlank() } ?: subtitle.display,
+                    addonId = subtitle.addonId,
+                    addonName = subtitle.addonName,
+                    title = subtitle.title,
+                    languageTagKey = subtitle.languageTag?.storageKey(),
+                    aiTranslated = subtitle.aiTranslated,
+                ),
+                SubtitleSelectionOption.Addon(subtitle).id,
+            )
+        }
+        else -> manualMergeRestoreApplied = true
+    }
+}
+
 internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Boolean {
     if (trackPreferenceRestoreApplied) return true
     // A pending carry-over describes the selection playing right now; it wins over the stored
@@ -282,6 +417,7 @@ internal fun PlayerScreenRuntime.refreshTracks() {
     }
 
     val subtitlePreferenceReady = restorePersistedTrackPreferenceIfNeeded()
+    restorePersistedManualMergeIfNeeded()
 
     val preferredAudioTargets = preferredAudioLanguageTargets
 

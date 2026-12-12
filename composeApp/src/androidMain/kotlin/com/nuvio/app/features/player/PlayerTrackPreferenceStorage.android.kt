@@ -22,6 +22,15 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val audioNameKey = "audio_name"
     private const val audioTrackIdKey = "audio_track_id"
     private const val subtitleIsForcedKey = "subtitle_is_forced"
+    private const val mergeTypeKey = "merge_type"
+    private const val mergeLanguageKey = "merge_language"
+    private const val mergeLabelKey = "merge_label"
+    private const val mergeTrackIdKey = "merge_track_id"
+    private const val mergeAddonIdKey = "merge_addon_id"
+    private const val mergeAddonNameKey = "merge_addon_name"
+    private const val mergeTitleKey = "merge_title"
+    private const val mergeLanguageTagKey = "merge_language_tag"
+    private const val mergeAiTranslatedKey = "merge_ai_translated"
     private const val subtitleDelayMsKey = "subtitle_delay_ms"
     private const val audioDelayMsKey = "audio_delay_ms"
 
@@ -50,6 +59,15 @@ internal actual object PlayerTrackPreferenceStorage {
             audioName = loadString(audioNameKey, id),
             audioTrackId = loadString(audioTrackIdKey, id),
             subtitleIsForced = loadBoolean(subtitleIsForcedKey, id),
+            mergeType = loadString(mergeTypeKey, id),
+            mergeLanguage = loadString(mergeLanguageKey, id),
+            mergeLabel = loadString(mergeLabelKey, id),
+            mergeTrackId = loadString(mergeTrackIdKey, id),
+            mergeAddonId = loadString(mergeAddonIdKey, id),
+            mergeAddonName = loadString(mergeAddonNameKey, id),
+            mergeTitle = loadString(mergeTitleKey, id),
+            mergeLanguageTag = loadString(mergeLanguageTagKey, id),
+            mergeAiTranslated = loadBoolean(mergeAiTranslatedKey, id),
         )
         return preference.takeIf {
             listOf(
@@ -88,6 +106,15 @@ internal actual object PlayerTrackPreferenceStorage {
             putOptionalString(audioNameKey, id, preference.audioName)
             putOptionalString(audioTrackIdKey, id, preference.audioTrackId)
             putOptionalBoolean(subtitleIsForcedKey, id, preference.subtitleIsForced)
+            putOptionalString(mergeTypeKey, id, preference.mergeType)
+            putOptionalString(mergeLanguageKey, id, preference.mergeLanguage)
+            putOptionalString(mergeLabelKey, id, preference.mergeLabel)
+            putOptionalString(mergeTrackIdKey, id, preference.mergeTrackId)
+            putOptionalString(mergeAddonIdKey, id, preference.mergeAddonId)
+            putOptionalString(mergeAddonNameKey, id, preference.mergeAddonName)
+            putOptionalString(mergeTitleKey, id, preference.mergeTitle)
+            putOptionalString(mergeLanguageTagKey, id, preference.mergeLanguageTag)
+            putOptionalBoolean(mergeAiTranslatedKey, id, preference.mergeAiTranslated)
         }?.apply()
     }
 

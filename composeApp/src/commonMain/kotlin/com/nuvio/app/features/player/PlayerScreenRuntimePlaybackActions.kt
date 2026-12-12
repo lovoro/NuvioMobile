@@ -161,6 +161,7 @@ internal fun PlayerScreenRuntime.resetIdentityStateIfNeeded() {
         previousIsPlaying = false
         pendingSeekScrobbleRestart = false
         trackPreferenceRestoreApplied = false
+        manualMergeRestoreApplied = false
         preferredAudioSelectionApplied = false
         appliedAudioPreferences = null
         preferredSubtitleSelectionApplied = false

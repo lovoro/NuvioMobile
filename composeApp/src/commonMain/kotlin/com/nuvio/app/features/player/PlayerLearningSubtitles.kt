@@ -201,6 +201,11 @@ sealed interface ManualMergeTargetRequest {
         val url: String,
         val language: String?,
         val label: String,
+        val addonId: String? = null,
+        val addonName: String? = null,
+        val title: String? = null,
+        val languageTagKey: String? = null,
+        val aiTranslated: Boolean = false,
     ) : ManualMergeTargetRequest
 }
 
