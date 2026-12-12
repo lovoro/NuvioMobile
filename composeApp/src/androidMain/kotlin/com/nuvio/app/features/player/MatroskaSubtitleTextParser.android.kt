@@ -95,9 +95,33 @@ internal object MatroskaSubtitleTextParser {
         }
     }
 
+    /**
+     * Chinese fansub ASS tracks are often GBK/Big5 encoded inside the MKV.
+     * Decode as UTF-8 first; when that produces replacement characters,
+     * retry with GB18030 and Big5 and keep whichever garbles least.
+     */
+    private fun decodePayloadText(payload: ByteArray): String {
+        val utf8 = payload.toString(Charsets.UTF_8)
+        val utf8Damage = utf8.count { it == '\uFFFD' }
+        if (utf8Damage == 0) return utf8
+        var best = utf8
+        var bestDamage = utf8Damage
+        for (name in listOf("GB18030", "Big5")) {
+            val decoded = runCatching {
+                payload.toString(java.nio.charset.Charset.forName(name))
+            }.getOrNull() ?: continue
+            val damage = decoded.count { it == '\uFFFD' }
+            if (damage < bestDamage) {
+                best = decoded
+                bestDamage = damage
+            }
+        }
+        return best
+    }
+
     private fun decodeText(track: Track, payload: ByteArray): String? {
         if (payload.isEmpty() || payload.size > MAX_BLOCK_BYTES) return null
-        val raw = payload.toString(Charsets.UTF_8).trim('\u0000', '\r', '\n', ' ')
+        val raw = decodePayloadText(payload).trim('\u0000', '\r', '\n', ' ')
         if (raw.isBlank()) return null
         return when (track.codecId) {
             "S_TEXT/UTF8" -> raw
@@ -123,7 +147,10 @@ internal object MatroskaSubtitleTextParser {
         if (textIndex < 0) return null
         val values = dialogue.substringAfter(':').trimStart().split(',', limit = textIndex + 1)
         val text = values.getOrNull(textIndex) ?: return null
-        return text.replace(Regex("\\{[^}]*}"), "")
+        return text
+            // Drawing-mode segments (\p1 .. \p0) hold vector commands, not text.
+            .replace(Regex("""\\p[1-9].*?\\p0""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("\\{[^}]*}"), "")
             .replace("\\N", "\n", ignoreCase = false)
             .replace("\\n", "\n")
             .replace("\\h", " ")

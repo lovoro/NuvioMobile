@@ -47,7 +47,13 @@ internal fun normalizeLearningSubtitleText(rawText: String): String {
                 }
             }
         }
-        output.append(current)
+        // Drop replacement characters (undecodable bytes from legacy
+        // encodings) and stray control characters.
+        if (current != '\uFFFD' &&
+            (current == '\n' || current == '\t' || !current.isISOControl())
+        ) {
+            output.append(current)
+        }
         index += 1
     }
     return output.toString().trim()
