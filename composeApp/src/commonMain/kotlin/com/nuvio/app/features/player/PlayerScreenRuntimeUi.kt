@@ -484,6 +484,19 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
 
         if (isPlayerUiVisible && learningMode && fold == null && !isInPip) {
             LearningSubtitlePanel(
+                sourceLabel = buildString {
+                    append(title)
+                    if (activeSeasonNumber != null && activeEpisodeNumber != null) {
+                        append(" S")
+                        append(activeSeasonNumber.toString().padStart(2, '0'))
+                        append("E")
+                        append(activeEpisodeNumber.toString().padStart(2, '0'))
+                    }
+                    activeEpisodeTitle?.takeIf { it.isNotBlank() }?.let {
+                        append(" · ")
+                        append(it)
+                    }
+                },
                 translationService = resolveLearningTranslationServiceLetter(addonsUiState.addons),
                 cues = PlayerLearningSubtitleState.cues,
                 subtitleStyle = playerSettingsUiState.subtitleStyle,
@@ -1953,6 +1966,7 @@ private fun rememberSmoothLearningPositionMs(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearningSubtitlePanel(
+    sourceLabel: String,
     translationService: String,
     cues: List<LearningSubtitleCue>,
     subtitleStyle: SubtitleStyleState,
@@ -2004,6 +2018,8 @@ private fun LearningSubtitlePanel(
     var repeatCueStartMs by remember { mutableStateOf<Long?>(null) }
     val repeatCue = repeatCueStartMs?.let { startMs -> cues.firstOrNull { it.startTimeMs == startMs } }
     var tappedWordToken by remember { mutableStateOf<String?>(null) }
+    var tappedWordSentenceEn by remember { mutableStateOf("") }
+    var tappedWordSentenceZh by remember { mutableStateOf("") }
     var copyMenuCueKey by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val currentLineNumber = displayLineIndex?.let { (it + 1).coerceIn(1, cues.size) } ?: 0
@@ -2398,6 +2414,8 @@ private fun LearningSubtitlePanel(
                                                 enabled = lineIsHighlightable,
                                                 onClick = {
                                                     onPause()
+                                                    tappedWordSentenceEn = cue.text
+                                                    tappedWordSentenceZh = cue.translationText.orEmpty()
                                                     tappedWordToken = match.value
                                                 },
                                                 onLongClick = {
@@ -2619,7 +2637,13 @@ private fun LearningSubtitlePanel(
     }
 
     tappedWordToken?.let { token ->
-        WordLookupDialog(token = token, onDismiss = { tappedWordToken = null })
+        WordLookupDialog(
+            token = token,
+            sentenceEn = tappedWordSentenceEn,
+            sentenceZh = tappedWordSentenceZh,
+            sourceLabel = sourceLabel,
+            onDismiss = { tappedWordToken = null },
+        )
     }
 }
 
@@ -2632,10 +2656,19 @@ private fun LearningSubtitlePanel(
  * save-to-wordbook button is placed but not wired yet.
  */
 @Composable
-private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
+private fun WordLookupDialog(
+    token: String,
+    sentenceEn: String,
+    sentenceZh: String,
+    sourceLabel: String,
+    onDismiss: () -> Unit,
+) {
     var entry by remember(token) { mutableStateOf<WordDictionaryEntry?>(null) }
     var lookupDone by remember(token) { mutableStateOf(false) }
     var british by remember(token) { mutableStateOf(false) }
+    var saveStatus by remember(token) { mutableStateOf<String?>(null) }
+    var saving by remember(token) { mutableStateOf(false) }
+    val saveScope = rememberCoroutineScope()
     LaunchedEffect(token) {
         entry = withContext(Dispatchers.Default) { WordDictionary.lookup(token) }
         lookupDone = true
@@ -2934,16 +2967,49 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFB8C9DC))
+                            .background(Color(0xFF386CA8))
+                            .clickable(enabled = !saving) {
+                                val wordEntry = entry
+                                if (wordEntry == null) {
+                                    saveStatus = "词典里没有这个词，无法保存"
+                                } else {
+                                    saving = true
+                                    saveStatus = "正在保存到 Anki…"
+                                    saveScope.launch {
+                                        saveStatus = AnkiWordSaver.save(
+                                            word = wordEntry.word,
+                                            phonetic = if (british && wordEntry.ukPhonetic.isNotBlank()) {
+                                                wordEntry.ukPhonetic
+                                            } else {
+                                                wordEntry.phonetic
+                                            },
+                                            translation = wordEntry.translation,
+                                            definition = wordEntry.definition,
+                                            sentenceEn = sentenceEn,
+                                            sentenceZh = sentenceZh,
+                                            source = sourceLabel,
+                                            british = british,
+                                        )
+                                        saving = false
+                                    }
+                                }
+                            }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "保存生词",
+                            text = if (saving) "保存中…" else "保存生词",
                             style = MaterialTheme.typography.titleSmall,
                             color = Color(0xFFFFFFFF),
                         )
                     }
+                }
+                saveStatus?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryInk,
+                    )
                 }
             }
         }

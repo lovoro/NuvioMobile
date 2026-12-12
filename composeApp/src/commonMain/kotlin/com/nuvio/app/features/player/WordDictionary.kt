@@ -14,6 +14,24 @@ internal expect object WordDictionaryStorage {
     fun loadLines(): List<String>
 }
 
+/**
+ * Saves a tapped word into AnkiDroid (deck "Nuvio 生词") with the whole
+ * sentence, its translation, the source title/episode and TTS audio.
+ * Returns a user-facing result message.
+ */
+internal expect object AnkiWordSaver {
+    suspend fun save(
+        word: String,
+        phonetic: String,
+        translation: String,
+        definition: String,
+        sentenceEn: String,
+        sentenceZh: String,
+        source: String,
+        british: Boolean,
+    ): String
+}
+
 internal expect object WordSpeaker {
     fun speak(word: String, british: Boolean = false)
 

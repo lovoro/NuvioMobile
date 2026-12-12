@@ -116,6 +116,7 @@ open class MainActivity : AppCompatActivity() {
         ProfileStorage.initialize(applicationContext)
         WordDictionaryStorage.initialize(applicationContext)
         WordSpeaker.initialize(applicationContext)
+        com.nuvio.app.features.player.AnkiWordSaver.initialize(this)
         AvatarStorage.initialize(applicationContext)
         ProfilePinCacheStorage.initialize(applicationContext)
         MemberAssetStorage.initialize(applicationContext)

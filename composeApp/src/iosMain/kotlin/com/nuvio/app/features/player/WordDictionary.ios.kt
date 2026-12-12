@@ -9,3 +9,16 @@ internal actual object WordSpeaker {
 
     actual fun speakSegments(segments: List<String>, british: Boolean) = Unit
 }
+
+internal actual object AnkiWordSaver {
+    actual suspend fun save(
+        word: String,
+        phonetic: String,
+        translation: String,
+        definition: String,
+        sentenceEn: String,
+        sentenceZh: String,
+        source: String,
+        british: Boolean,
+    ): String = "此平台不支持保存到 Anki"
+}
