@@ -29,31 +29,30 @@ internal actual object WordSpeaker {
     private var appContext: Context? = null
     private var tts: TextToSpeech? = null
     private var ready = false
-    private var pendingSegments: List<String>? = null
+    private var pendingSegments: Pair<List<String>, Boolean>? = null
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
     }
 
-    actual fun speak(word: String) {
-        speakSegments(listOf(word))
+    actual fun speak(word: String, british: Boolean) {
+        speakSegments(listOf(word), british)
     }
 
-    actual fun speakSegments(segments: List<String>) {
+    actual fun speakSegments(segments: List<String>, british: Boolean) {
         val context = appContext ?: return
         val engine = tts
         if (engine != null && ready) {
-            speakQueued(engine, segments)
+            speakQueued(engine, segments, british)
             return
         }
-        pendingSegments = segments
+        pendingSegments = segments to british
         if (engine == null) {
             tts = TextToSpeech(context) { status ->
                 ready = status == TextToSpeech.SUCCESS
                 if (ready) {
-                    tts?.language = Locale.US
-                    pendingSegments?.let { pending ->
-                        tts?.let { speakQueued(it, pending) }
+                    pendingSegments?.let { (pending, pendingBritish) ->
+                        tts?.let { speakQueued(it, pending, pendingBritish) }
                     }
                     pendingSegments = null
                 }
@@ -61,7 +60,14 @@ internal actual object WordSpeaker {
         }
     }
 
-    private fun speakQueued(engine: TextToSpeech, segments: List<String>) {
+    private fun speakQueued(
+        engine: TextToSpeech,
+        segments: List<String>,
+        british: Boolean,
+    ) {
+        // Accent follows the card's UK/US toggle; engines without a UK
+        // voice fall back to their default.
+        engine.language = if (british) Locale.UK else Locale.US
         segments.forEachIndexed { index, segment ->
             engine.speak(
                 segment,

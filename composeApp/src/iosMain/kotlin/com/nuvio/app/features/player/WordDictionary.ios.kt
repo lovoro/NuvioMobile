@@ -5,7 +5,7 @@ internal actual object WordDictionaryStorage {
 }
 
 internal actual object WordSpeaker {
-    actual fun speak(word: String) = Unit
+    actual fun speak(word: String, british: Boolean) = Unit
 
-    actual fun speakSegments(segments: List<String>) = Unit
+    actual fun speakSegments(segments: List<String>, british: Boolean) = Unit
 }

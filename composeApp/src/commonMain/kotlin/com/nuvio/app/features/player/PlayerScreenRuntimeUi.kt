@@ -2621,8 +2621,8 @@ private fun LearningSubtitlePanel(
 
 /**
  * Tap-a-word dictionary card, laid out after the reference design the user
- * chose: word + phonetic with a UK/US toggle (placeholder for now, US
- * selected; only one phonetic dataset is bundled), per-syllable IPA with
+ * chose: word + phonetic with a UK/US toggle (US by default; UK IPA from
+ * ipa-dict), per-syllable IPA with
  * stress labels, full/segmented/linked playback, Chinese meaning and
  * English definition. Styling follows this panel's own colors. The
  * save-to-wordbook button is placed but not wired yet.
@@ -2631,6 +2631,7 @@ private fun LearningSubtitlePanel(
 private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
     var entry by remember(token) { mutableStateOf<WordDictionaryEntry?>(null) }
     var lookupDone by remember(token) { mutableStateOf(false) }
+    var british by remember(token) { mutableStateOf(false) }
     LaunchedEffect(token) {
         entry = withContext(Dispatchers.Default) { WordDictionary.lookup(token) }
         lookupDone = true
@@ -2669,7 +2670,7 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                             .size(42.dp)
                             .clip(RoundedCornerShape(21.dp))
                             .background(Color(0xFFE3EDF8))
-                            .clickable { WordSpeaker.speak(displayWord) },
+                            .clickable { WordSpeaker.speak(displayWord, british) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -2680,7 +2681,9 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                         )
                     }
                 }
-                val phonetic = entry?.phonetic?.takeIf { it.isNotBlank() }
+                val phonetic = entry?.let {
+                    if (british && it.ukPhonetic.isNotBlank()) it.ukPhonetic else it.phonetic
+                }?.takeIf { it.isNotBlank() }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2692,8 +2695,9 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                             color = secondaryInk,
                         )
                     }
-                    // UK/US toggle placeholder: only US data is bundled, so
-                    // US stays selected until a UK phonetic dataset exists.
+                    // UK/US toggle: switches the displayed IPA (UK data from
+                    // ipa-dict, falling back to US when uncovered) and the
+                    // TTS accent. Defaults to US.
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(percent = 50))
@@ -2703,17 +2707,23 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                         Text(
                             text = "英",
                             style = MaterialTheme.typography.labelMedium,
-                            color = faintInk,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            color = if (british) Color(0xFFFFFFFF) else faintInk,
+                            fontWeight = if (british) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(percent = 50))
+                                .background(if (british) accent else Color.Transparent)
+                                .clickable { british = true }
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                         Text(
                             text = "美",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFFFFFF),
-                            fontWeight = FontWeight.Bold,
+                            color = if (british) faintInk else Color(0xFFFFFFFF),
+                            fontWeight = if (british) FontWeight.Normal else FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(percent = 50))
-                                .background(accent)
+                                .background(if (british) Color.Transparent else accent)
+                                .clickable { british = false }
                                 .padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                     }
@@ -2831,7 +2841,7 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                                 detail = phonetic?.let { "/$it/" } ?: displayWord,
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
-                            ) { WordSpeaker.speak(displayWord) }
+                            ) { WordSpeaker.speak(displayWord, british) }
                             WordPlayButton(
                                 label = "分段播放",
                                 detail = if (splitParts.size > 1) {
@@ -2843,9 +2853,9 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                                 modifier = Modifier.weight(1f),
                             ) {
                                 if (splitParts.size > 1) {
-                                    WordSpeaker.speakSegments(splitParts)
+                                    WordSpeaker.speakSegments(splitParts, british)
                                 } else {
-                                    WordSpeaker.speak(displayWord)
+                                    WordSpeaker.speak(displayWord, british)
                                 }
                             }
                             WordPlayButton(
@@ -2853,7 +2863,7 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                                 detail = "自然发音",
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
-                            ) { WordSpeaker.speak(displayWord) }
+                            ) { WordSpeaker.speak(displayWord, british) }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(

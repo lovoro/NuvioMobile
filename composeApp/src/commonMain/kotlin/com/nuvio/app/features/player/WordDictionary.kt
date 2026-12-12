@@ -15,10 +15,10 @@ internal expect object WordDictionaryStorage {
 }
 
 internal expect object WordSpeaker {
-    fun speak(word: String)
+    fun speak(word: String, british: Boolean = false)
 
     /** Speaks each syllable fragment in sequence (segmented playback). */
-    fun speakSegments(segments: List<String>)
+    fun speakSegments(segments: List<String>, british: Boolean = false)
 }
 
 /**
@@ -40,6 +40,8 @@ internal data class WordDictionaryEntry(
     val definition: String,
     val syllableSplit: String,
     val syllables: List<WordSyllable> = emptyList(),
+    /** British IPA from ipa-dict (MIT); empty when the word is not covered. */
+    val ukPhonetic: String = "",
 )
 
 internal object WordDictionary {
@@ -62,6 +64,7 @@ internal object WordDictionary {
                     definition = parts[3].replace("\\n", "\n"),
                     syllableSplit = parts[5],
                     syllables = parseSyllables(parts[5], parts.getOrNull(6).orEmpty()),
+                    ukPhonetic = parts.getOrNull(7).orEmpty(),
                 )
                 // ECDICT exchange field: p:past/d:done/i:ing/3:third/s:plural/
                 // r:comparative/t:superlative forms point back to this lemma.
