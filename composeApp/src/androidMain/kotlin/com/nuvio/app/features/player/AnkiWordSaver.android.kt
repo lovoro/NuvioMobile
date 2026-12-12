@@ -31,7 +31,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal actual object AnkiWordSaver {
     private const val ANKI_PACKAGE = "com.ichi2.anki"
-    private const val AUTHORITY = "com.ichi2.anki.flashcards"
+    private var authority: String = "com.ichi2.anki.flashcards"
+
+    /** The provider authority is "<applicationId>.flashcards"; discover it
+     *  from the installed package instead of assuming the release id. */
+    private fun resolveAuthority(context: Context): String {
+        val providers = runCatching {
+            context.packageManager.queryContentProviders(ANKI_PACKAGE, 0, 0)
+        }.getOrNull().orEmpty()
+        val found = providers.firstOrNull { it.authority?.endsWith(".flashcards") == true }
+            ?.authority
+        if (found != null) authority = found
+        return authority
+    }
     private const val PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
     private const val DECK_NAME = "Nuvio 生词"
     private const val MODEL_NAME = "Nuvio 生词"
@@ -79,7 +91,7 @@ internal actual object AnkiWordSaver {
             }.getOrElse { error ->
                 when (error) {
                     is SecurityException -> "没有 AnkiDroid 访问权限，请允许后再试"
-                    else -> "保存失败：${error.message ?: error.javaClass.simpleName}"
+                    else -> "保存失败：${error.message ?: error.javaClass.simpleName}（接口 $authority）"
                 }
             }
         }
@@ -124,7 +136,7 @@ internal actual object AnkiWordSaver {
             put("tags", "nuvio")
         }
         val noteUri = resolver.insert(
-            Uri.parse("content://$AUTHORITY/notes"),
+            Uri.parse("content://${resolveAuthority(context)}/notes"),
             values,
         ) ?: return "保存失败：AnkiDroid 未接受"
         // Move the generated card(s) into our deck.
@@ -157,11 +169,11 @@ internal actual object AnkiWordSaver {
         // on 2.25.3 the slash-less URI throws "Unknown URL".
         val uri = runCatching {
             context.contentResolver.insert(
-                Uri.parse("content://$AUTHORITY/decks/"),
+                Uri.parse("content://${resolveAuthority(context)}/decks/"),
                 ContentValues().apply { put("deck_name", DECK_NAME) },
             )
         }.getOrNull() ?: context.contentResolver.insert(
-            Uri.parse("content://$AUTHORITY/decks"),
+            Uri.parse("content://${resolveAuthority(context)}/decks"),
             ContentValues().apply { put("deck_name", DECK_NAME) },
         ) ?: return null
         return uri.lastPathSegment?.toLongOrNull()
@@ -169,7 +181,7 @@ internal actual object AnkiWordSaver {
 
     private fun findOrCreateModel(context: Context, deckId: Long): Long? {
         val resolver = context.contentResolver
-        val modelsUri = Uri.parse("content://$AUTHORITY/models")
+        val modelsUri = Uri.parse("content://${resolveAuthority(context)}/models")
         resolver.query(modelsUri, arrayOf("_id", "name"), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 if (cursor.getString(1) == MODEL_NAME) return cursor.getLong(0)
@@ -244,7 +256,7 @@ internal actual object AnkiWordSaver {
                 put("preferred_name", preferredName.replace(" ", "_"))
             }
             val returnUri = context.contentResolver.insert(
-                Uri.parse("content://$AUTHORITY/media"),
+                Uri.parse("content://${resolveAuthority(context)}/media"),
                 values,
             ) ?: return null
             val name = File(returnUri.path ?: return null).name
