@@ -153,7 +153,14 @@ internal actual object AnkiWordSaver {
         // Insert directly: the provider returns the existing deck's id when
         // the name already exists. (Querying the deck list throws
         // "Unknown URL" on some AnkiDroid versions.)
-        val uri = context.contentResolver.insert(
+        // AnkiDroid registers the matcher as "decks/" (trailing slash);
+        // on 2.25.3 the slash-less URI throws "Unknown URL".
+        val uri = runCatching {
+            context.contentResolver.insert(
+                Uri.parse("content://$AUTHORITY/decks/"),
+                ContentValues().apply { put("deck_name", DECK_NAME) },
+            )
+        }.getOrNull() ?: context.contentResolver.insert(
             Uri.parse("content://$AUTHORITY/decks"),
             ContentValues().apply { put("deck_name", DECK_NAME) },
         ) ?: return null
