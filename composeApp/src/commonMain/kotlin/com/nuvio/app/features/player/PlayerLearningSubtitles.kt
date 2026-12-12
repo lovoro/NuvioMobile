@@ -1424,10 +1424,11 @@ private fun learningSubtitleWords(text: String): List<LearningSubtitleWord> {
         // capitalized words and a colon at the cue start, with spoken
         // text after, are excluded from highlighting and tap lookup;
         // display and translation keep the label.
-        Regex("""^[ \t]*-?[ \t]*[\p{Lu}][\p{L}'’\-]*(?:[ \t]+[\p{Lu}][\p{L}'’\-]*){0,2}:\s+(?=\p{L})""")
-            .find(text)
-            ?.range
-            ?.let(::add)
+        // A cue can carry two speakers ("- Tanjiro: Now?\n- Urokodaki:
+        // Terrible!"), so match at every line start, not only the first.
+        Regex("""(?m)^[ \t]*-?[ \t]*[\p{Lu}][\p{L}'’\-]*(?:[ \t]+[\p{Lu}][\p{L}'’\-]*){0,2}:\s+(?=\p{L})""")
+            .findAll(text)
+            .forEach { add(it.range) }
     }
     val tokenMatches = Regex("\\S+").findAll(text).toList()
     tokenMatches.forEachIndexed { tokenIndex, tokenMatch ->
