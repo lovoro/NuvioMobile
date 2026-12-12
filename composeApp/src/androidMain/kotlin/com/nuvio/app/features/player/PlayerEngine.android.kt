@@ -271,7 +271,12 @@ private fun ExoPlayerSurface(
     val normalizedStreamType = remember(streamType) {
         normalizeStreamType(streamType)
     }
-    val useLibass = playerSettings.useLibass
+    // libass renders ASS subtitles straight onto the video, bypassing the
+    // player's cue pipeline that the learning panel captures from (and the
+    // on-video suppression). While learning data is active, fall back to
+    // the built-in SSA decoder so cues reach the panel; ASS styling is not
+    // needed there. Normal playback keeps libass exactly as configured.
+    val useLibass = playerSettings.useLibass && !playerSettings.learningDataActive
     val libassRenderMode = playerSettings.libassRenderMode
     val playerSourceKey = listOf(
         sourceUrl,
