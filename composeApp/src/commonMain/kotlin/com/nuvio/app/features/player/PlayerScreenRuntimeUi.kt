@@ -98,7 +98,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.AppIconResource
 import com.nuvio.app.core.ui.nuvio
@@ -2221,37 +2224,70 @@ private fun LearningSubtitlePanel(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = copyMenuCueKey == cueKey,
-                            onDismissRequest = { copyMenuCueKey = null },
-                        ) {
+                        if (copyMenuCueKey == cueKey) {
                             val translationForCopy = cue.translationText
                                 ?.let(::normalizeLearningSubtitleText)
                                 ?.takeIf(String::isNotBlank)
-                            Row(modifier = Modifier.padding(horizontal = 4.dp)) {
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        clipboardManager.setText(AnnotatedString(cue.displayText))
-                                        copyMenuCueKey = null
-                                    },
-                                ) { Text("复制双语") }
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        clipboardManager.setText(
-                                            AnnotatedString(normalizeLearningSubtitleText(cue.text)),
-                                        )
-                                        copyMenuCueKey = null
-                                    },
-                                ) { Text("复制原文") }
-                                androidx.compose.material3.TextButton(
-                                    enabled = translationForCopy != null,
-                                    onClick = {
-                                        translationForCopy?.let {
-                                            clipboardManager.setText(AnnotatedString(it))
+                            val menuDensity = LocalDensity.current
+                            Popup(
+                                alignment = Alignment.TopCenter,
+                                offset = IntOffset(
+                                    0,
+                                    with(menuDensity) { (-54).dp.roundToPx() },
+                                ),
+                                onDismissRequest = { copyMenuCueKey = null },
+                                properties = PopupProperties(focusable = true),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(percent = 50),
+                                    color = Color.White,
+                                    shadowElevation = 6.dp,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        @Composable
+                                        fun CopyMenuItem(
+                                            label: String,
+                                            enabled: Boolean = true,
+                                            onClick: () -> Unit,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 15.sp,
+                                                color = if (enabled) {
+                                                    Color(0xFF25282D)
+                                                } else {
+                                                    Color(0xFFB8BEC8)
+                                                },
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(percent = 50))
+                                                    .clickable(enabled = enabled, onClick = onClick)
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            )
                                         }
-                                        copyMenuCueKey = null
-                                    },
-                                ) { Text("复制译文") }
+                                        CopyMenuItem("复制双语") {
+                                            clipboardManager.setText(AnnotatedString(cue.displayText))
+                                            copyMenuCueKey = null
+                                        }
+                                        CopyMenuItem("复制原文") {
+                                            clipboardManager.setText(
+                                                AnnotatedString(normalizeLearningSubtitleText(cue.text)),
+                                            )
+                                            copyMenuCueKey = null
+                                        }
+                                        CopyMenuItem(
+                                            "复制译文",
+                                            enabled = translationForCopy != null,
+                                        ) {
+                                            translationForCopy?.let {
+                                                clipboardManager.setText(AnnotatedString(it))
+                                            }
+                                            copyMenuCueKey = null
+                                        }
+                                    }
+                                }
                             }
                         }
                         Row(
