@@ -28,6 +28,8 @@ data class PersistedPlayerTrackPreference(
     val mergeTitle: String? = null,
     val mergeLanguageTag: String? = null,
     val mergeAiTranslated: Boolean? = null,
+    val addonSubtitleReleaseGroup: String? = null,
+    val mergeReleaseGroup: String? = null,
 )
 
 object PersistedSubtitleSelectionType {

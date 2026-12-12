@@ -158,7 +158,11 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
             addonName = request.addonName,
             label = addonProvidedId?.takeIf { it != language && it != url },
             addonId = request.addonId,
-            title = obj.stringValue("label"),
+            title = obj.stringValue("label")
+                ?: obj.stringValue("movieReleaseName")
+                ?: obj.stringValue("subtitleFileName"),
+            releaseName = obj.stringValue("movieReleaseName"),
+            releaseGroup = obj.stringValue("releaseGroup"),
             languageTag = languageTag,
             aiTranslated = aiTranslated,
         )

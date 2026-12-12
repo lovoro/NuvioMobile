@@ -29,6 +29,8 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val mergeTitleKey = "merge_title"
     private const val mergeLanguageTagKey = "merge_language_tag"
     private const val mergeAiTranslatedKey = "merge_ai_translated"
+    private const val addonSubtitleReleaseGroupKey = "addon_subtitle_release_group"
+    private const val mergeReleaseGroupKey = "merge_release_group"
     private const val subtitleDelayMsKey = "subtitle_delay_ms"
     private const val audioDelayMsKey = "audio_delay_ms"
 
@@ -60,6 +62,8 @@ internal actual object PlayerTrackPreferenceStorage {
             mergeTitle = loadString(mergeTitleKey, id),
             mergeLanguageTag = loadString(mergeLanguageTagKey, id),
             mergeAiTranslated = loadBoolean(mergeAiTranslatedKey, id),
+            addonSubtitleReleaseGroup = loadString(addonSubtitleReleaseGroupKey, id),
+            mergeReleaseGroup = loadString(mergeReleaseGroupKey, id),
         )
         return preference.takeIf {
             listOf(
@@ -106,6 +110,8 @@ internal actual object PlayerTrackPreferenceStorage {
         saveOptionalString(mergeTitleKey, id, preference.mergeTitle)
         saveOptionalString(mergeLanguageTagKey, id, preference.mergeLanguageTag)
         saveOptionalBoolean(mergeAiTranslatedKey, id, preference.mergeAiTranslated)
+        saveOptionalString(addonSubtitleReleaseGroupKey, id, preference.addonSubtitleReleaseGroup)
+        saveOptionalString(mergeReleaseGroupKey, id, preference.mergeReleaseGroup)
     }
 
     actual fun loadSubtitleDelayMs(videoId: String): Int? {

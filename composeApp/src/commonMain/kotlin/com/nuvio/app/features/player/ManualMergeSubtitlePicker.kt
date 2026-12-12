@@ -116,6 +116,7 @@ internal fun ManualMergeSubtitlePicker(
                 title = option.subtitle.title,
                 languageTagKey = option.subtitle.languageTag?.storageKey(),
                 aiTranslated = option.subtitle.aiTranslated,
+                releaseGroup = option.subtitle.releaseGroup,
             )
         }
         option.id to request

@@ -206,6 +206,7 @@ sealed interface ManualMergeTargetRequest {
         val title: String? = null,
         val languageTagKey: String? = null,
         val aiTranslated: Boolean = false,
+        val releaseGroup: String? = null,
     ) : ManualMergeTargetRequest
 }
 

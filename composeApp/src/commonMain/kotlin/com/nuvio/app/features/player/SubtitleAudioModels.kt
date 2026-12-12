@@ -77,6 +77,11 @@ data class AddonSubtitle(
     val languageTag: AddonSubtitleLanguageTag? = null,
     // True only when the addon explicitly marks the subtitle AI-translated.
     val aiTranslated: Boolean = false,
+    // Release identity some addons report (OpenSubtitles movieReleaseName /
+    // releaseGroup). This is what distinguishes same-language entries whose
+    // ids change every episode, and what the picker should show.
+    val releaseName: String? = null,
+    val releaseGroup: String? = null,
 )
 
 const val SUBTITLE_DELAY_MIN_MS = -60_000

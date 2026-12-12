@@ -162,6 +162,7 @@ internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonS
             addonSubtitleTitle = subtitle.title,
             addonSubtitleLanguageTag = subtitle.languageTag?.storageKey(),
             addonSubtitleAiTranslated = subtitle.aiTranslated,
+            addonSubtitleReleaseGroup = subtitle.releaseGroup,
             subtitleIsForced = null,
         )
     }
@@ -187,6 +188,7 @@ internal fun PlayerScreenRuntime.persistManualMergePreference(
                 mergeTitle = null,
                 mergeLanguageTag = null,
                 mergeAiTranslated = null,
+                mergeReleaseGroup = null,
             )
             is ManualMergeTargetRequest.Embedded -> current.copy(
                 mergeType = PersistedManualMergeType.EMBEDDED,
@@ -198,6 +200,7 @@ internal fun PlayerScreenRuntime.persistManualMergePreference(
                 mergeTitle = null,
                 mergeLanguageTag = null,
                 mergeAiTranslated = null,
+                mergeReleaseGroup = null,
             )
             is ManualMergeTargetRequest.External -> current.copy(
                 mergeType = PersistedManualMergeType.EXTERNAL,
@@ -209,6 +212,7 @@ internal fun PlayerScreenRuntime.persistManualMergePreference(
                 mergeTitle = request.title,
                 mergeLanguageTag = request.languageTagKey,
                 mergeAiTranslated = request.aiTranslated,
+                mergeReleaseGroup = request.releaseGroup,
             )
         }
     }
@@ -281,6 +285,7 @@ internal fun PlayerScreenRuntime.restorePersistedManualMergeIfNeeded() {
                     addonSubtitleTitle = preference.mergeTitle,
                     addonSubtitleLanguageTag = preference.mergeLanguageTag,
                     addonSubtitleAiTranslated = preference.mergeAiTranslated,
+                    addonSubtitleReleaseGroup = preference.mergeReleaseGroup,
                 ),
             ) ?: return
             if (subtitle.selectionKey == selectedAddonSubtitleId) return
@@ -294,6 +299,7 @@ internal fun PlayerScreenRuntime.restorePersistedManualMergeIfNeeded() {
                     title = subtitle.title,
                     languageTagKey = subtitle.languageTag?.storageKey(),
                     aiTranslated = subtitle.aiTranslated,
+                    releaseGroup = subtitle.releaseGroup,
                 ),
                 SubtitleSelectionOption.Addon(subtitle).id,
             )

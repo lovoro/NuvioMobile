@@ -571,6 +571,12 @@ internal fun findPersistedAddonSubtitle(
         var score = 0
         val savedTag = preference.addonSubtitleLanguageTag
         if (savedTag != null && subtitle.languageTag?.storageKey() == savedTag) score += 40
+        val savedGroup = preference.addonSubtitleReleaseGroup?.takeIf { it.isNotBlank() }
+        if (savedGroup != null &&
+            subtitle.releaseGroup.equals(savedGroup, ignoreCase = true)
+        ) {
+            score += 60
+        }
         val savedAi = preference.addonSubtitleAiTranslated
         if (savedAi != null) {
             score += if (subtitle.aiTranslated == savedAi) 10 else -10
