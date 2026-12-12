@@ -2856,7 +2856,12 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                if (splitParts.size > 1) {
+                                if (syllables.size > 1) {
+                                    WordSpeaker.speakSegments(
+                                        syllables.map { respellIpaForTts(it.ipa) },
+                                        british,
+                                    )
+                                } else if (splitParts.size > 1) {
                                     WordSpeaker.speakSegments(splitParts, british)
                                 } else {
                                     WordSpeaker.speak(displayWord, british)

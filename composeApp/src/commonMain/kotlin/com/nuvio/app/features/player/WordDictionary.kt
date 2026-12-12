@@ -27,6 +27,77 @@ internal expect object WordSpeaker {
  * 1 = primary stress, 2 = secondary stress, 0 = reduced (schwa) weak,
  * 3 = unstressed with a full vowel.
  */
+/**
+ * Converts a syllable's IPA into a respelling the system TTS pronounces
+ * correctly. Raw letter fragments ("ri") are not words, so the TTS guesses
+ * and often lands on a wrong sound; respellings from the IPA ("rih") are
+ * read as intended.
+ */
+internal fun respellIpaForTts(ipa: String): String {
+    val replacements = listOf(
+        "tʃ" to "ch",
+        "dʒ" to "j",
+        "aɪ" to "ai",
+        "aʊ" to "ow",
+        "ɔɪ" to "oy",
+        "eɪ" to "ay",
+        "oʊ" to "oh",
+        "ɪr" to "eer",
+        "ɛr" to "air",
+        "ɑr" to "ar",
+        "ɔr" to "or",
+        "ʊr" to "oor",
+        "ɜr" to "er",
+        "ʃ" to "sh",
+        "ʒ" to "zh",
+        "ŋ" to "ng",
+        "θ" to "th",
+        "ð" to "th",
+        "ɪ" to "ih",
+        "ɛ" to "eh",
+        "æ" to "a",
+        "ɑ" to "ah",
+        "ɔ" to "aw",
+        "ʊ" to "oo",
+        "ə" to "uh",
+        "ɐ" to "uh",
+        "ʌ" to "uh",
+        "ɜ" to "er",
+        "ɝ" to "er",
+        "ɚ" to "er",
+        "i" to "ee",
+        "e" to "eh",
+        "o" to "oh",
+        "a" to "ah",
+        "u" to "oo",
+        "j" to "y",
+        "ɹ" to "r",
+        "ɾ" to "t",
+        "ː" to "",
+        "ˈ" to "",
+        "ˌ" to "",
+        "ʔ" to "",
+    )
+    // Single left-to-right pass with longest match first: sequential
+    // replace() calls would re-process their own output ("ih" -> "eeh").
+    val out = StringBuilder()
+    var index = 0
+    while (index < ipa.length) {
+        val match = replacements.firstOrNull { (from, _) ->
+            ipa.startsWith(from, index)
+        }
+        if (match != null) {
+            out.append(match.second)
+            index += match.first.length
+        } else {
+            val ch = ipa[index]
+            if (ch.isLetter()) out.append(ch)
+            index += 1
+        }
+    }
+    return out.toString().ifBlank { ipa }
+}
+
 internal data class WordSyllable(
     val text: String,
     val ipa: String,
