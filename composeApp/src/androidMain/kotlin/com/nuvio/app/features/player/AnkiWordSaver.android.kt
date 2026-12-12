@@ -150,15 +150,11 @@ internal actual object AnkiWordSaver {
     }
 
     private fun findOrCreateDeck(context: Context): Long? {
-        val resolver = context.contentResolver
-        val decksUri = Uri.parse("content://$AUTHORITY/decks")
-        resolver.query(decksUri, arrayOf("deck_id", "deck_name"), null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) {
-                if (cursor.getString(1) == DECK_NAME) return cursor.getLong(0)
-            }
-        }
-        val uri = resolver.insert(
-            decksUri,
+        // Insert directly: the provider returns the existing deck's id when
+        // the name already exists. (Querying the deck list throws
+        // "Unknown URL" on some AnkiDroid versions.)
+        val uri = context.contentResolver.insert(
+            Uri.parse("content://$AUTHORITY/decks"),
             ContentValues().apply { put("deck_name", DECK_NAME) },
         ) ?: return null
         return uri.lastPathSegment?.toLongOrNull()
