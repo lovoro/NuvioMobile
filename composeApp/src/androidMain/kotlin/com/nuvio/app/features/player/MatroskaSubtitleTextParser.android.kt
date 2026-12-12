@@ -95,38 +95,9 @@ internal object MatroskaSubtitleTextParser {
         }
     }
 
-    /**
-     * Chinese fansub ASS tracks are often GBK/Big5 encoded inside the MKV.
-     * Decode as UTF-8 first; when that produces replacement characters,
-     * retry with GB18030 and Big5 and keep whichever garbles least.
-     */
-    private fun decodePayloadText(payload: ByteArray): String {
-        val utf8 = payload.toString(Charsets.UTF_8)
-        val utf8Damage = utf8.count { it == '\uFFFD' }
-        // A UTF-8 payload with a few bad bytes (often inside ASS tags) must
-        // stay UTF-8: re-decoding it as GB18030 yields zero replacement
-        // characters but turns every Chinese character into mojibake.
-        // Only fall back when UTF-8 damage is widespread, which is what a
-        // genuinely GBK/Big5 payload looks like.
-        if (utf8Damage == 0 || utf8Damage * 20 < utf8.length) return utf8
-        var best = utf8
-        var bestDamage = utf8Damage
-        for (name in listOf("GB18030", "Big5")) {
-            val decoded = runCatching {
-                payload.toString(java.nio.charset.Charset.forName(name))
-            }.getOrNull() ?: continue
-            val damage = decoded.count { it == '\uFFFD' }
-            if (damage < bestDamage) {
-                best = decoded
-                bestDamage = damage
-            }
-        }
-        return best
-    }
-
     private fun decodeText(track: Track, payload: ByteArray): String? {
         if (payload.isEmpty() || payload.size > MAX_BLOCK_BYTES) return null
-        val raw = decodePayloadText(payload).trim('\u0000', '\r', '\n', ' ')
+        val raw = SubtitleTextRepair.decodePayload(payload).trim('\u0000', '\r', '\n', ' ')
         if (raw.isBlank()) return null
         return when (track.codecId) {
             "S_TEXT/UTF8" -> raw

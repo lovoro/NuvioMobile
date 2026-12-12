@@ -531,6 +531,7 @@ private fun ExoPlayerSurface(
                         activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
                     }
                     val texts = cues.mapNotNull { it.text?.toString() }
+                        .map { SubtitleTextRepair.repairMojibake(it) }
                     if (texts.isNotEmpty()) {
                         Log.i(
                             "NuvioSubtitleTime",
