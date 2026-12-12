@@ -11,6 +11,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
@@ -2618,10 +2620,12 @@ private fun LearningSubtitlePanel(
 }
 
 /**
- * Tap-a-word dictionary card. Fields follow the reference layout the user
- * chose (syllable split above the plain word, phonetic, pronunciation,
- * Chinese and English definitions); styling follows this panel's own cards.
- * The save-to-wordbook button is placed but not wired yet.
+ * Tap-a-word dictionary card, laid out after the reference design the user
+ * chose: word + phonetic with a UK/US toggle (placeholder for now, US
+ * selected; only one phonetic dataset is bundled), per-syllable IPA with
+ * stress labels, full/segmented/linked playback, Chinese meaning and
+ * English definition. Styling follows this panel's own colors. The
+ * save-to-wordbook button is placed but not wired yet.
  */
 @Composable
 private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
@@ -2632,104 +2636,257 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
         lookupDone = true
     }
     val displayWord = entry?.word ?: WordDictionary.normalizeToken(token)
+    val accent = Color(0xFF386CA8)
+    val ink = Color(0xFF25282D)
+    val secondaryInk = Color(0xFF50545B)
+    val faintInk = Color(0xFF9299A3)
+    val cardFill = Color(0xFFF0F4FA)
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color(0xFFFFFFFF),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val split = entry?.syllableSplit?.takeIf { it.isNotBlank() }
-                        if (split != null) {
-                            Text(
-                                text = split,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = Color(0xFF25282D),
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Text(
-                            text = displayWord,
-                            style = if (split != null) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.headlineSmall
-                            },
-                            color = if (split != null) Color(0xFF50545B) else Color(0xFF25282D),
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    Text(
+                        text = displayWord,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = ink,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFFF3F4F6))
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(21.dp))
+                            .background(Color(0xFFE3EDF8))
                             .clickable { WordSpeaker.speak(displayWord) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = "发音",
-                            tint = Color(0xFF343A43),
+                            tint = accent,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                 }
                 val phonetic = entry?.phonetic?.takeIf { it.isNotBlank() }
-                if (phonetic != null) {
-                    Text(
-                        text = "/$phonetic/",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF50545B),
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (phonetic != null) {
+                        Text(
+                            text = "/$phonetic/",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = secondaryInk,
+                        )
+                    }
+                    // UK/US toggle placeholder: only US data is bundled, so
+                    // US stays selected until a UK phonetic dataset exists.
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(Color(0xFFE8EDF4))
+                            .padding(3.dp),
+                    ) {
+                        Text(
+                            text = "英",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = faintInk,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                        Text(
+                            text = "美",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFFFFFF),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(percent = 50))
+                                .background(accent)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
                 }
                 when {
                     !lookupDone -> Text(
                         text = "查询中…",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9299A3),
+                        color = faintInk,
                     )
                     entry == null -> Text(
                         text = "词典未收录这个词",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9299A3),
+                        color = faintInk,
                     )
                     else -> {
-                        Column(
+                        val wordEntry = entry!!
+                        val syllables = wordEntry.syllables
+                        val splitParts = wordEntry.syllableSplit
+                            .takeIf { it.isNotBlank() }
+                            ?.split('·')
+                            .orEmpty()
+                        if (syllables.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cardFill)
+                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    syllables.forEachIndexed { index, syllable ->
+                                        if (index > 0) {
+                                            Text(
+                                                text = "·",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = faintInk,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = syllable.text,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = if (syllable.stress == 1) accent else ink,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                text = "/${syllable.ipa}/",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (syllable.stress == 1) accent else secondaryInk,
+                                            )
+                                            Text(
+                                                text = when (syllable.stress) {
+                                                    1 -> "主重音"
+                                                    2 -> "次重音"
+                                                    3 -> "次弱"
+                                                    else -> "弱读"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (syllable.stress == 1) {
+                                                    Color(0xFFFFFFFF)
+                                                } else {
+                                                    secondaryInk
+                                                },
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(percent = 50))
+                                                    .background(
+                                                        if (syllable.stress == 1) {
+                                                            accent
+                                                        } else {
+                                                            Color(0xFFE0E7F0)
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                val primaryIndex = syllables.indexOfFirst { it.stress == 1 }
+                                if (primaryIndex >= 0) {
+                                    Text(
+                                        text = "${syllables.size} 个音节 · 主重音在第 ${primaryIndex + 1} 音节",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = secondaryInk,
+                                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                                    )
+                                }
+                            }
+                        } else if (splitParts.size > 1) {
+                            Text(
+                                text = wordEntry.syllableSplit,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ink,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFFF3F4F6))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .background(cardFill)
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                         ) {
+                            WordPlayButton(
+                                label = "完整播放",
+                                detail = phonetic?.let { "/$it/" } ?: displayWord,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                            ) { WordSpeaker.speak(displayWord) }
+                            WordPlayButton(
+                                label = "分段播放",
+                                detail = if (splitParts.size > 1) {
+                                    wordEntry.syllableSplit
+                                } else {
+                                    displayWord
+                                },
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (splitParts.size > 1) {
+                                    WordSpeaker.speakSegments(splitParts)
+                                } else {
+                                    WordSpeaker.speak(displayWord)
+                                }
+                            }
+                            WordPlayButton(
+                                label = "连读播放",
+                                detail = "自然发音",
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                            ) { WordSpeaker.speak(displayWord) }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "常用释义",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF9299A3),
+                                text = "词义",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = accent,
+                                fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = entry!!.translation,
+                                text = wordEntry.translation,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFF25282D),
+                                color = ink,
                             )
-                            if (entry!!.definition.isNotBlank()) {
+                        }
+                        if (wordEntry.definition.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(cardFill)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
                                     text = "英文释义",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF9299A3),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = entry!!.definition,
+                                    text = wordEntry.definition,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFF50545B),
+                                    color = secondaryInk,
                                 )
                             }
                         }
@@ -2771,6 +2928,48 @@ private fun WordLookupDialog(token: String, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WordPlayButton(
+    label: String,
+    detail: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier.clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFFFFFFFF)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color(0xFF25282D),
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF50545B),
+            maxLines = 1,
+        )
     }
 }
 

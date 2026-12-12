@@ -16,7 +16,22 @@ internal expect object WordDictionaryStorage {
 
 internal expect object WordSpeaker {
     fun speak(word: String)
+
+    /** Speaks each syllable fragment in sequence (segmented playback). */
+    fun speakSegments(segments: List<String>)
 }
+
+/**
+ * One syllable of a dictionary word. [stress] codes follow the CMU
+ * Pronouncing Dictionary merged into the data at build time:
+ * 1 = primary stress, 2 = secondary stress, 0 = reduced (schwa) weak,
+ * 3 = unstressed with a full vowel.
+ */
+internal data class WordSyllable(
+    val text: String,
+    val ipa: String,
+    val stress: Int,
+)
 
 internal data class WordDictionaryEntry(
     val word: String,
@@ -24,6 +39,7 @@ internal data class WordDictionaryEntry(
     val translation: String,
     val definition: String,
     val syllableSplit: String,
+    val syllables: List<WordSyllable> = emptyList(),
 )
 
 internal object WordDictionary {
@@ -45,6 +61,7 @@ internal object WordDictionary {
                     translation = parts[2].replace("\\n", "\n"),
                     definition = parts[3].replace("\\n", "\n"),
                     syllableSplit = parts[5],
+                    syllables = parseSyllables(parts[5], parts.getOrNull(6).orEmpty()),
                 )
                 // ECDICT exchange field: p:past/d:done/i:ing/3:third/s:plural/
                 // r:comparative/t:superlative forms point back to this lemma.
@@ -62,6 +79,28 @@ internal object WordDictionary {
         }
         entries = loaded
         lemmaForms = lemmas
+    }
+
+    /**
+     * Combines the Moby orthographic split ("pe·des·tri·an") with the
+     * per-syllable IPA/stress column ("pə,0|des,1|tri,3|ən,0") merged from
+     * the CMU Pronouncing Dictionary. Empty when either side is missing or
+     * the syllable counts disagree.
+     */
+    private fun parseSyllables(split: String, ipaColumn: String): List<WordSyllable> {
+        if (split.isBlank() || ipaColumn.isBlank()) return emptyList()
+        val texts = split.split('·')
+        val infos = ipaColumn.split('|')
+        if (texts.size != infos.size || texts.size < 2) return emptyList()
+        return texts.zip(infos).map { (text, info) ->
+            val separator = info.lastIndexOf(',')
+            if (separator <= 0) return emptyList()
+            WordSyllable(
+                text = text,
+                ipa = info.substring(0, separator),
+                stress = info.substring(separator + 1).toIntOrNull() ?: return emptyList(),
+            )
+        }
     }
 
     /** Normalizes a tapped subtitle token into a dictionary headword candidate. */
