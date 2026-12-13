@@ -1,6 +1,7 @@
 package com.nuvio.app.core.auth
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.storage.LocalAccountDataCleaner
 import io.github.jan.supabase.auth.auth
@@ -49,6 +50,10 @@ object AuthRepository {
      * real account. Anonymous local sessions have no token.
      */
     private var cachedAccessToken: String? = null
+
+    /** Publishable (anon) key of the active backend, for our sync Workers. */
+    fun supabasePublishableKey(): String =
+        ServerConfigurationRepository.active.value.publishableKey
 
     fun currentAccessToken(): String? {
         if (AuthStorage.loadAnonymousUserId() != null) return null

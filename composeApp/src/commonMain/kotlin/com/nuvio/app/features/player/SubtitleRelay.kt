@@ -142,8 +142,8 @@ internal suspend fun uploadSubtitleToRelayWithToken(
     code: String,
     fileName: String,
     srt: String,
-): Boolean {
-    val token = relayAccessToken() ?: return false
+): Int {
+    val token = relayAccessToken() ?: return 401
     val response = httpRequestRaw(
         method = "PUT",
         url = DefaultRelayBaseUrl + "/api/inbox/${code}" +
@@ -151,10 +151,11 @@ internal suspend fun uploadSubtitleToRelayWithToken(
         headers = mapOf(
             "Content-Type" to "text/plain; charset=utf-8",
             "Authorization" to "Bearer ${token}",
+            "X-Supabase-Anon-Key" to AuthRepository.supabasePublishableKey(),
         ),
         body = srt,
     )
-    return response.status in 200..299
+    return response.status
 }
 
 internal suspend fun fetchSubtitleFromRelayWithToken(code: String): RelayFetchResult {
@@ -162,7 +163,10 @@ internal suspend fun fetchSubtitleFromRelayWithToken(code: String): RelayFetchRe
     val response = httpRequestRaw(
         method = "GET",
         url = DefaultRelayBaseUrl + "/api/done/${code}",
-        headers = mapOf("Authorization" to "Bearer ${token}"),
+        headers = mapOf(
+            "Authorization" to "Bearer ${token}",
+            "X-Supabase-Anon-Key" to AuthRepository.supabasePublishableKey(),
+        ),
         body = "",
     )
     return when (response.status) {

@@ -35,7 +35,10 @@ object WordbookSync {
     suspend fun syncNow(): List<WordbookEntry>? {
         val token = AuthRepository.currentAccessToken() ?: return null
         return runCatching {
-            val headers = mapOf("Authorization" to "Bearer ${token}")
+            val headers = mapOf(
+                "Authorization" to "Bearer ${token}",
+                "X-Supabase-Anon-Key" to AuthRepository.supabasePublishableKey(),
+            )
             val getResponse = httpRequestRaw(
                 method = "GET",
                 url = "${BASE_URL}/api/words",
