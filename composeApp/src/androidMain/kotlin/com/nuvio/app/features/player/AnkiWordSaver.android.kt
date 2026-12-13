@@ -215,7 +215,7 @@ internal actual object AnkiWordSaver {
                     ".zh{margin-top:10px;color:#444}" +
                     ".source{margin-top:16px;color:#888;font-size:15px}",
             )
-            put("deck_id", effectiveDeckId)
+            put("deck_id", deckId)
             put("sort_field_index", 0)
         }
         val modelUri = resolver.insert(modelsUri, values) ?: return null
