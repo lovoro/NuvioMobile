@@ -91,7 +91,13 @@ internal actual object AnkiWordSaver {
             }.getOrElse { error ->
                 when (error) {
                     is SecurityException -> "没有 AnkiDroid 访问权限，请允许后再试"
-                    else -> "保存失败：${error.message ?: error.javaClass.simpleName}（接口 $authority）"
+                    else -> {
+                        val resolved = runCatching {
+                            context.packageManager.resolveContentProvider(authority, 0)
+                        }.getOrNull()
+                        "保存失败：${error.message ?: error.javaClass.simpleName}" +
+                            "（接口 $authority，系统解析：${resolved?.packageName ?: "找不到"}）"
+                    }
                 }
             }
         }
