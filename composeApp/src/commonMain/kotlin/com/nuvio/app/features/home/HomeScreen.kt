@@ -100,6 +100,8 @@ import com.nuvio.app.features.watching.domain.isReleasedBy
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.home.components.HomeCollectionRowSection
+import com.nuvio.app.features.wordbook.WordbookDialog
+import com.nuvio.app.features.wordbook.WordbookHomeCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -134,6 +136,8 @@ fun HomeScreen(
     onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     onFirstCatalogRendered: (() -> Unit)? = null,
 ) {
+    var showWordbook by remember { mutableStateOf(false) }
+    var wordbookStartInReview by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         AddonRepository.initialize()
         CollectionRepository.initialize()
@@ -1039,6 +1043,23 @@ fun HomeScreen(
                 }
             }
 
+            item(key = "home_wordbook", contentType = "wordbook") {
+                WordbookHomeCard(
+                    modifier = Modifier.padding(
+                        horizontal = homeSectionPadding,
+                        vertical = 8.dp,
+                    ),
+                    onOpen = {
+                        wordbookStartInReview = false
+                        showWordbook = true
+                    },
+                    onReview = {
+                        wordbookStartInReview = true
+                        showWordbook = true
+                    },
+                )
+            }
+
             when {
                 isInitialHomeContentLoading -> {
                     homeContinueWatchingSections(
@@ -1211,6 +1232,12 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+        if (showWordbook) {
+            WordbookDialog(
+                startInReview = wordbookStartInReview,
+                onDismiss = { showWordbook = false },
+            )
         }
     }
 }

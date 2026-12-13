@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
@@ -142,6 +143,7 @@ internal fun PlayerControlActions(
     onDownloadSubtitleClick: (() -> Unit)? = null,
     onImportSubtitleClick: (() -> Unit)? = null,
     onRelayClick: (() -> Unit)? = null,
+    onWordbookClick: (() -> Unit)? = null,
 ) {
     val actions = playerControlActions(
         playbackSnapshot = playbackSnapshot,
@@ -184,6 +186,18 @@ internal fun PlayerControlActions(
                         icon = action.icon,
                         painter = action.painter,
                         iconSize = action.iconSize,
+                        tint = iconTint,
+                    )
+                }
+                if (onWordbookClick != null) {
+                    PlayerAction(
+                        description = "生词本",
+                        icon = Icons.Rounded.MenuBook,
+                        onClick = {
+                            onInteraction()
+                            onWordbookClick()
+                        },
+                        iconSize = 22.dp,
                         tint = iconTint,
                     )
                 }

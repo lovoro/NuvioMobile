@@ -121,6 +121,9 @@ import com.nuvio.app.features.player.skip.internalSkipAction
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
+import com.nuvio.app.features.wordbook.WordbookDialog
+import com.nuvio.app.features.wordbook.WordbookEntry
+import com.nuvio.app.features.wordbook.WordbookRepository
 import com.nuvio.app.isIos
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
@@ -146,6 +149,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val exportSubtitleSrt = rememberPlayerSubtitleSrtExporter()
     var showSubtitleAutomationSettingsDialog by remember { mutableStateOf(false) }
     var showRelayDialog by remember { mutableStateOf(false) }
+    var showWordbookDialog by remember { mutableStateOf(false) }
     var showClearSubtitleCacheConfirmation by remember { mutableStateOf(false) }
     var isClearingSubtitleCache by remember { mutableStateOf(false) }
     var subtitleCacheClearMessage by remember { mutableStateOf<String?>(null) }
@@ -599,6 +603,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         expandAllActions = true,
                         onSubtitleAutomationSettingsClick = { showSubtitleAutomationSettingsDialog = true },
                         onRelayClick = { showRelayDialog = true },
+                        onWordbookClick = { showWordbookDialog = true },
                         onImportSubtitleClick = {
                             importSubtitleLauncher(
                                 activeVideoId?.takeIf { it.isNotBlank() }
@@ -961,6 +966,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 }
             }
         }
+    }
+
+    if (showWordbookDialog) {
+        WordbookDialog(onDismiss = { showWordbookDialog = false })
     }
 
     if (showRelayDialog) {
@@ -2661,8 +2670,10 @@ private fun LearningSubtitlePanel(
             sourceLabel = if (tappedWordTimeLabel.isBlank()) {
                 sourceLabel
             } else {
-                "$sourceLabel · $tappedWordTimeLabel"
+                "${sourceLabel} · ${tappedWordTimeLabel}"
             },
+            wordbookSource = sourceLabel,
+            wordbookTimeLabel = tappedWordTimeLabel,
             onDismiss = { tappedWordToken = null },
         )
     }
@@ -2682,6 +2693,8 @@ private fun WordLookupDialog(
     sentenceEn: String,
     sentenceZh: String,
     sourceLabel: String,
+    wordbookSource: String = "",
+    wordbookTimeLabel: String = "",
     onDismiss: () -> Unit,
 ) {
     var entry by remember(token) { mutableStateOf<WordDictionaryEntry?>(null) }
@@ -2995,9 +3008,33 @@ private fun WordLookupDialog(
                                     saveStatus = "词典里没有这个词，无法保存"
                                 } else {
                                     saving = true
-                                    saveStatus = "正在保存到 Anki…"
+                                    saveStatus = "正在保存…"
                                     saveScope.launch {
-                                        saveStatus = AnkiWordSaver.save(
+                                        // Built-in wordbook first: it always
+                                        // succeeds locally; Anki is a bonus
+                                        // copy and may fail (app not running).
+                                        val phonetic = if (
+                                            british && wordEntry.ukPhonetic.isNotBlank()
+                                        ) {
+                                            wordEntry.ukPhonetic
+                                        } else {
+                                            wordEntry.phonetic
+                                        }
+                                        runCatching {
+                                            WordbookRepository.save(
+                                                WordbookEntry(
+                                                    word = wordEntry.word,
+                                                    phonetic = phonetic,
+                                                    translation = wordEntry.translation,
+                                                    definition = wordEntry.definition,
+                                                    sentenceEn = sentenceEn,
+                                                    sentenceZh = sentenceZh,
+                                                    source = wordbookSource,
+                                                    timeLabel = wordbookTimeLabel,
+                                                ),
+                                            )
+                                        }
+                                        val ankiStatus = AnkiWordSaver.save(
                                             word = wordEntry.word,
                                             phonetic = if (british && wordEntry.ukPhonetic.isNotBlank()) {
                                                 wordEntry.ukPhonetic
@@ -3011,6 +3048,7 @@ private fun WordLookupDialog(
                                             source = sourceLabel,
                                             british = british,
                                         )
+                                        saveStatus = "已保存到生词本 · ${ankiStatus}"
                                         saving = false
                                     }
                                 }
