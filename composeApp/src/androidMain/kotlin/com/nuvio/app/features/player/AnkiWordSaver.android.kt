@@ -176,15 +176,25 @@ internal actual object AnkiWordSaver {
         // "Deck name already exists" on AnkiDroid 2.25.3, which used to
         // send every save after the first into the default deck.
         val decksUri = Uri.parse("content://${resolveAuthority(context)}/decks/")
-        fun queryExisting(): Long? = runCatching {
-            context.contentResolver.query(decksUri, arrayOf("_id", "name"), null, null, null)
-                ?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        if (cursor.getString(1) == DECK_NAME) return@use cursor.getLong(0)
+        fun queryExisting(): Long? {
+            for (uri in listOf(decksUri, Uri.parse("content://${resolveAuthority(context)}/decks"))) {
+                val found = runCatching {
+                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val idIndex = cursor.getColumnIndex("_id")
+                        val nameIndex = cursor.getColumnIndex("name")
+                        if (idIndex < 0 || nameIndex < 0) return@use null
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(nameIndex) == DECK_NAME) {
+                                return@use cursor.getLong(idIndex)
+                            }
+                        }
+                        null
                     }
-                    null
-                }
-        }.getOrNull()
+                }.getOrNull()
+                if (found != null) return found
+            }
+            return null
+        }
         queryExisting()?.let { return it }
         val uri = runCatching {
             context.contentResolver.insert(
@@ -261,7 +271,7 @@ internal actual object AnkiWordSaver {
     ): String? {
         val dir = File(context.cacheDir, "anki").apply { mkdirs() }
         val file = File(dir, "${preferredName.replace(Regex("[^A-Za-z0-9_-]"), "_")}.wav")
-        if (!synthesizeToFile(context, text, file, british)) return null
+        if (!WordSpeaker.synthesizeToFile(text, file, british)) return null
         val uri = runCatching {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }.getOrNull() ?: return null
@@ -286,57 +296,5 @@ internal actual object AnkiWordSaver {
         }
     }
 
-    private suspend fun synthesizeToFile(
-        context: Context,
-        text: String,
-        file: File,
-        british: Boolean,
-    ): Boolean {
-        val engine = withTimeoutOrNull(8_000) {
-            suspendCancellableCoroutine<TextToSpeech?> { continuation ->
-                var tts: TextToSpeech? = null
-                tts = TextToSpeech(context) { status ->
-                    if (continuation.isActive) {
-                        continuation.resume(if (status == TextToSpeech.SUCCESS) tts else null)
-                    }
-                }
-                continuation.invokeOnCancellation { tts?.shutdown() }
-            }
-        } ?: return false
-        return try {
-            engine.language = if (british) Locale.UK else Locale.US
-            val done = withTimeoutOrNull(15_000) {
-                suspendCancellableCoroutine<Boolean> { continuation ->
-                    engine.setOnUtteranceProgressListener(
-                        object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) = Unit
-                            override fun onDone(utteranceId: String?) {
-                                if (continuation.isActive) continuation.resume(true)
-                            }
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                if (continuation.isActive) continuation.resume(false)
-                            }
-                            override fun onError(utteranceId: String?, errorCode: Int) {
-                                if (continuation.isActive) continuation.resume(false)
-                            }
-                        },
-                    )
-                    val result = engine.synthesizeToFile(
-                        text,
-                        Bundle(),
-                        file,
-                        "nuvio-anki",
-                    )
-                    if (result != TextToSpeech.SUCCESS && continuation.isActive) {
-                        continuation.resume(false)
-                    }
-                }
-            } ?: false
-            done && file.exists() && file.length() > 0
-        } finally {
-            engine.shutdown()
-        }
-    }
 }
 
