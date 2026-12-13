@@ -27,6 +27,10 @@ data class WordbookEntry(
     val intervalDays: Int = 0,
     val reviewCount: Int = 0,
     val mastered: Boolean = false,
+    /** Last local change; cloud sync merge keeps the newer copy. */
+    val updatedAtMs: Long = 0L,
+    /** Tombstone so deletions propagate through cloud sync. */
+    val deleted: Boolean = false,
 )
 
 enum class WordbookGrade {
@@ -44,13 +48,16 @@ object WordbookRepository {
     private const val DAY_MS = 24L * 60L * 60L * 1000L
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun entries(): List<WordbookEntry> {
+    /** All stored entries including deletion tombstones (for sync). */
+    fun allEntries(): List<WordbookEntry> {
         val raw = WordbookStorage.loadRaw() ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         return runCatching {
             json.decodeFromString<List<WordbookEntry>>(raw)
         }.getOrDefault(emptyList())
     }
+
+    fun entries(): List<WordbookEntry> = allEntries().filterNot { it.deleted }
 
     private fun persist(entries: List<WordbookEntry>) {
         WordbookStorage.saveRaw(json.encodeToString(entries))
@@ -59,7 +66,7 @@ object WordbookRepository {
     /** Saves or refreshes [entry]; returns the full list after the save. */
     fun save(entry: WordbookEntry): List<WordbookEntry> {
         val now = LibraryClock.nowEpochMs()
-        val current = entries().toMutableList()
+        val current = allEntries().toMutableList()
         val index = current.indexOfFirst { it.word.equals(entry.word, ignoreCase = true) }
         if (index >= 0) {
             val old = current[index]
@@ -71,6 +78,8 @@ object WordbookRepository {
                 sentenceZh = entry.sentenceZh.ifBlank { old.sentenceZh },
                 source = entry.source.ifBlank { old.source },
                 timeLabel = entry.timeLabel.ifBlank { old.timeLabel },
+                updatedAtMs = now,
+                deleted = false,
             )
         } else {
             current.add(
@@ -80,17 +89,28 @@ object WordbookRepository {
                     intervalDays = 0,
                     reviewCount = 0,
                     mastered = false,
+                    updatedAtMs = now,
+                    deleted = false,
                 ),
             )
         }
         persist(current)
-        return current
+        WordbookSync.schedule()
+        return current.filterNot { it.deleted }
     }
 
     fun delete(word: String): List<WordbookEntry> {
-        val current = entries().filterNot { it.word.equals(word, ignoreCase = true) }
+        val now = LibraryClock.nowEpochMs()
+        val current = allEntries().map { entry ->
+            if (entry.word.equals(word, ignoreCase = true)) {
+                entry.copy(deleted = true, updatedAtMs = now)
+            } else {
+                entry
+            }
+        }
         persist(current)
-        return current
+        WordbookSync.schedule()
+        return current.filterNot { it.deleted }
     }
 
     /**
@@ -100,7 +120,7 @@ object WordbookRepository {
      */
     fun grade(word: String, grade: WordbookGrade): List<WordbookEntry> {
         val now = LibraryClock.nowEpochMs()
-        val current = entries().map { entry ->
+        val current = allEntries().map { entry ->
             if (!entry.word.equals(word, ignoreCase = true)) {
                 entry
             } else {
@@ -115,11 +135,18 @@ object WordbookRepository {
                     dueAtMs = now + interval * DAY_MS,
                     reviewCount = entry.reviewCount + 1,
                     mastered = interval >= 30,
+                    updatedAtMs = now,
                 )
             }
         }
         persist(current)
-        return current
+        WordbookSync.schedule()
+        return current.filterNot { it.deleted }
+    }
+
+    /** Replaces local storage with a merged sync result. */
+    fun replaceAll(entries: List<WordbookEntry>) {
+        persist(entries)
     }
 
     fun dueEntries(nowMs: Long = LibraryClock.nowEpochMs()): List<WordbookEntry> =

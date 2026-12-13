@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +115,14 @@ fun WordbookDialog(
     }
     var reviewIndex by remember { mutableStateOf(0) }
     var flipped by remember { mutableStateOf(false) }
+
+    // Opening the wordbook pulls the cloud copy and merges it in.
+    LaunchedEffect(Unit) {
+        WordbookSync.syncNow()?.let { merged ->
+            entries = merged
+            if (!reviewing) reviewQueue = WordbookRepository.dueEntries()
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,

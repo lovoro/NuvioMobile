@@ -43,6 +43,18 @@ object AuthRepository {
     private var validatedRemoteUserId: String? = null
     private val refreshMutex = Mutex()
 
+    /**
+     * Current Supabase access token for our own sync services
+     * (wordbook / subtitle relay), or null when not signed in with a
+     * real account. Anonymous local sessions have no token.
+     */
+    fun currentAccessToken(): String? {
+        if (AuthStorage.loadAnonymousUserId() != null) return null
+        return runCatching {
+            SupabaseProvider.client.auth.currentSessionOrNull()?.accessToken
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     fun initialize() {
         if (initialized) return
         initialized = true

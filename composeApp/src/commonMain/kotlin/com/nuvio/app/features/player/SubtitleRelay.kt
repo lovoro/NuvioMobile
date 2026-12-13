@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.features.addons.httpRequestRaw
 import kotlin.random.Random
 
@@ -131,3 +132,45 @@ private fun relayFileNameFromHeaders(headers: Map<String, String>): String? {
         ?.takeIf { it.isNotBlank() }
 }
 
+
+/** Default relay endpoint; auth is the Nuvio login token, no key to enter. */
+internal const val DefaultRelayBaseUrl = "https://srt.nuvio.cc.cd"
+
+internal fun relayAccessToken(): String? = AuthRepository.currentAccessToken()
+
+internal suspend fun uploadSubtitleToRelayWithToken(
+    code: String,
+    fileName: String,
+    srt: String,
+): Boolean {
+    val token = relayAccessToken() ?: return false
+    val response = httpRequestRaw(
+        method = "PUT",
+        url = DefaultRelayBaseUrl + "/api/inbox/${code}" +
+            "?name=" + percentEncodeUtf8(fileName),
+        headers = mapOf(
+            "Content-Type" to "text/plain; charset=utf-8",
+            "Authorization" to "Bearer ${token}",
+        ),
+        body = srt,
+    )
+    return response.status in 200..299
+}
+
+internal suspend fun fetchSubtitleFromRelayWithToken(code: String): RelayFetchResult {
+    val token = relayAccessToken() ?: return RelayFetchResult.Failed(401)
+    val response = httpRequestRaw(
+        method = "GET",
+        url = DefaultRelayBaseUrl + "/api/done/${code}",
+        headers = mapOf("Authorization" to "Bearer ${token}"),
+        body = "",
+    )
+    return when (response.status) {
+        200 -> RelayFetchResult.Ready(
+            fileName = relayFileNameFromHeaders(response.headers) ?: "relay-${code}.srt",
+            bytes = response.bodyBytes,
+        )
+        404 -> RelayFetchResult.Pending
+        else -> RelayFetchResult.Failed(response.status)
+    }
+}

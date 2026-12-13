@@ -1484,6 +1484,7 @@
     <string name="player_relay_fetch">Fetch translation</string>
     <string name="player_relay_close">Close</string>
     <string name="player_relay_status_no_address">Enter the relay address first</string>
+    <string name="player_relay_status_login_required">Sign in to Nuvio first to use the subtitle relay</string>
     <string name="player_relay_status_no_cues">No subtitle to upload yet</string>
     <string name="player_relay_status_uploading">Uploading…</string>
     <string name="player_relay_status_uploaded">Full instructions for code %1$s copied — paste them into any AI chat</string>

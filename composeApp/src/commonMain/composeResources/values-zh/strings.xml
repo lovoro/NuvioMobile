@@ -1428,6 +1428,7 @@
     <string name="player_relay_fetch">取回翻译</string>
     <string name="player_relay_close">关闭</string>
     <string name="player_relay_status_no_address">请先填写中转地址</string>
+    <string name="player_relay_status_login_required">请先登录 Nuvio 账号再使用字幕中转</string>
     <string name="player_relay_status_no_cues">当前还没有可上传的字幕</string>
     <string name="player_relay_status_uploading">正在上传…</string>
     <string name="player_relay_status_uploaded">口令 %1$s 的完整说明已复制，粘贴到任意 AI 对话发送即可</string>

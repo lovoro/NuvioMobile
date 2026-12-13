@@ -25,18 +25,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.player_relay_address_hint
 import nuvio.composeapp.generated.resources.player_relay_ai_instructions
 import nuvio.composeapp.generated.resources.player_relay_copy_instructions
 import nuvio.composeapp.generated.resources.player_relay_status_copied
-import nuvio.composeapp.generated.resources.player_relay_address_label
 import nuvio.composeapp.generated.resources.player_relay_close
 import nuvio.composeapp.generated.resources.player_relay_code_label
 import nuvio.composeapp.generated.resources.player_relay_fetch
 import nuvio.composeapp.generated.resources.player_relay_status_fetch_failed
 import nuvio.composeapp.generated.resources.player_relay_status_bad_code
 import nuvio.composeapp.generated.resources.player_relay_status_fetching
-import nuvio.composeapp.generated.resources.player_relay_status_no_address
+import nuvio.composeapp.generated.resources.player_relay_status_login_required
 import nuvio.composeapp.generated.resources.player_relay_status_no_cues
 import nuvio.composeapp.generated.resources.player_relay_status_pending
 import nuvio.composeapp.generated.resources.player_relay_status_upload_failed
@@ -63,7 +61,6 @@ internal fun SubtitleRelayDialog(
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    var baseUrl by remember { mutableStateOf(SubtitleRelayStore.loadBaseUrl().orEmpty()) }
     var code by remember { mutableStateOf(SubtitleRelayStore.loadLastCode().orEmpty()) }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -78,20 +75,13 @@ internal fun SubtitleRelayDialog(
                     stringResource(Res.string.player_relay_subtitle),
                     style = MaterialTheme.typography.titleLarge,
                 )
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text(stringResource(Res.string.player_relay_address_label)) },
-                    placeholder = { Text(stringResource(Res.string.player_relay_address_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Button(
                     enabled = !busy,
                     onClick = {
-                        val base = baseUrl.trim()
-                        if (base.isBlank() || !base.startsWith("http", ignoreCase = true)) {
-                            scope.launch { status = getString(Res.string.player_relay_status_no_address) }
+                        if (relayAccessToken() == null) {
+                            scope.launch {
+                                status = getString(Res.string.player_relay_status_login_required)
+                            }
                             return@Button
                         }
                         val srt = buildLearningSubtitleSrt(PlayerLearningSubtitleState.cues)
@@ -102,16 +92,15 @@ internal fun SubtitleRelayDialog(
                         busy = true
                         scope.launch {
                             status = getString(Res.string.player_relay_status_uploading)
-                            SubtitleRelayStore.saveBaseUrl(base)
                             val newCode = generateRelayCode()
                             val ok = runCatching {
-                                uploadSubtitleToRelay(base, newCode, uploadFileName, srt)
+                                uploadSubtitleToRelayWithToken(newCode, uploadFileName, srt)
                             }.getOrDefault(false)
                             if (ok) {
                                 SubtitleRelayStore.saveLastCode(newCode)
                                 code = newCode
                                 clipboard.setText(
-                                    AnnotatedString(relayAiInstructions(base, newCode)),
+                                    AnnotatedString(relayAiInstructions(DefaultRelayBaseUrl, newCode)),
                                 )
                                 status = getString(Res.string.player_relay_status_uploaded, newCode)
                             } else {
@@ -138,10 +127,13 @@ internal fun SubtitleRelayDialog(
                     Button(
                         enabled = !busy,
                         onClick = {
-                            val base = baseUrl.trim()
                             val fetchCode = normalizeRelayCode(code)
-                            if (base.isBlank() || !base.startsWith("http", ignoreCase = true)) {
-                                scope.launch { status = getString(Res.string.player_relay_status_no_address) }
+                            if (relayAccessToken() == null) {
+                                scope.launch {
+                                    status = getString(
+                                        Res.string.player_relay_status_login_required,
+                                    )
+                                }
                                 return@Button
                             }
                             if (!isValidRelayCode(fetchCode)) {
@@ -151,10 +143,9 @@ internal fun SubtitleRelayDialog(
                             busy = true
                             scope.launch {
                                 status = getString(Res.string.player_relay_status_fetching)
-                                SubtitleRelayStore.saveBaseUrl(base)
-                                SubtitleRelayStore.saveLastCode(fetchCode)
+                                    SubtitleRelayStore.saveLastCode(fetchCode)
                                 when (val result = runCatching {
-                                    fetchSubtitleFromRelay(base, fetchCode)
+                                    fetchSubtitleFromRelayWithToken(fetchCode)
                                 }.getOrNull()) {
                                     is RelayFetchResult.Ready -> {
                                         val record = runCatching {
@@ -196,14 +187,7 @@ internal fun SubtitleRelayDialog(
                     TextButton(
                         enabled = !busy,
                         onClick = {
-                            val base = baseUrl.trim()
                             val copyCode = normalizeRelayCode(code)
-                            if (base.isBlank() || !base.startsWith("http", ignoreCase = true)) {
-                                scope.launch {
-                                    status = getString(Res.string.player_relay_status_no_address)
-                                }
-                                return@TextButton
-                            }
                             if (!isValidRelayCode(copyCode)) {
                                 scope.launch {
                                     status = getString(Res.string.player_relay_status_bad_code)
@@ -212,7 +196,7 @@ internal fun SubtitleRelayDialog(
                             }
                             scope.launch {
                                 clipboard.setText(
-                                    AnnotatedString(relayAiInstructions(base, copyCode)),
+                                    AnnotatedString(relayAiInstructions(DefaultRelayBaseUrl, copyCode)),
                                 )
                                 status = getString(Res.string.player_relay_status_copied)
                             }
