@@ -138,13 +138,15 @@ internal const val DefaultRelayBaseUrl = "https://srt.nuvio.cc.cd"
 
 internal fun relayAccessToken(): String? = AuthRepository.currentAccessToken()
 
+internal data class RelayUploadResult(val status: Int, val reason: String? = null)
+
 internal suspend fun uploadSubtitleToRelayWithToken(
     code: String,
     fileName: String,
     srt: String,
     episodeKey: String? = null,
-): Int {
-    val token = relayAccessToken() ?: return 401
+): RelayUploadResult {
+    val token = relayAccessToken() ?: return RelayUploadResult(401, "no_token_in_app")
     val response = httpRequestRaw(
         method = "PUT",
         url = DefaultRelayBaseUrl + "/api/inbox/${code}" +
@@ -161,7 +163,16 @@ internal suspend fun uploadSubtitleToRelayWithToken(
         },
         body = srt,
     )
-    return response.status
+    return RelayUploadResult(response.status, relayReasonFromBody(response.body))
+}
+
+/** Pulls the diagnostic "reason"/"detail" out of a Worker 401 JSON body. */
+private fun relayReasonFromBody(body: String): String? {
+    fun field(name: String): String? =
+        Regex("\"" + name + "\"\\s*:\\s*\"([^\"]*)\"").find(body)?.groupValues?.get(1)
+    val reason = field("reason") ?: return null
+    val detail = field("detail")
+    return if (detail.isNullOrBlank()) reason else "${reason}/${detail}"
 }
 
 internal suspend fun fetchSubtitleFromRelayWithToken(code: String): RelayFetchResult {

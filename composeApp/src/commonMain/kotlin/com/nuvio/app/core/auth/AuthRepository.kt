@@ -56,6 +56,14 @@ object AuthRepository {
         ServerConfigurationRepository.active.value.publishableKey
 
     fun currentAccessToken(): String? {
+        // supabase-kt 3.4.1: currentAccessTokenOrNull() is a plain (non-
+        // suspend) read of sessionStatus.value, so it is always as fresh
+        // as the auth state itself; the collect-cached copy is only a
+        // fallback. A stale anonymous id must not mask a real session.
+        val live = runCatching {
+            SupabaseProvider.client.auth.currentAccessTokenOrNull()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (live != null) return live
         if (AuthStorage.loadAnonymousUserId() != null) return null
         return cachedAccessToken?.takeIf { it.isNotBlank() }
     }

@@ -94,10 +94,10 @@ internal fun SubtitleRelayDialog(
                         scope.launch {
                             status = getString(Res.string.player_relay_status_uploading)
                             val newCode = generateRelayCode()
-                            val uploadStatus = runCatching {
+                            val uploadResult = runCatching {
                                 uploadSubtitleToRelayWithToken(newCode, uploadFileName, srt, episodeKey)
-                            }.getOrDefault(0)
-                            if (uploadStatus in 200..299) {
+                            }.getOrDefault(RelayUploadResult(0))
+                            if (uploadResult.status in 200..299) {
                                 SubtitleRelayStore.saveLastCode(newCode)
                                 code = newCode
                                 clipboard.setText(
@@ -106,7 +106,8 @@ internal fun SubtitleRelayDialog(
                                 status = getString(Res.string.player_relay_status_uploaded, newCode)
                             } else {
                                 status = getString(Res.string.player_relay_status_upload_failed) +
-                                    " (HTTP ${uploadStatus})"
+                                    " (HTTP ${uploadResult.status}" +
+                                    (uploadResult.reason?.let { ", ${it}" } ?: "") + ")"
                             }
                             busy = false
                         }
