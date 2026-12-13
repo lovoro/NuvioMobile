@@ -338,7 +338,14 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
 
     // Subtitles the user imported from storage for this video join its
     // subtitle list alongside the addon-provided ones.
-    LaunchedEffect(activeVideoId, activeSourceUrl) {
+    LaunchedEffect(
+        activeVideoId,
+        activeSourceUrl,
+        parentMetaId,
+        activeSeasonNumber,
+        activeEpisodeNumber,
+        playerSettingsUiState.learningDataActive,
+    ) {
         val videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl
         importedAddonSubtitles = if (videoKey.isNullOrBlank()) {
             emptyList()
@@ -347,6 +354,34 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
         importedSubtitlesLoadedVideoKey = videoKey
         refreshTracks()
+        // Cloud library restore: a translation finished earlier for this
+        // episode (possibly before a reinstall) downloads and selects
+        // itself, exactly like a manual relay fetch. Skipped when a local
+        // import already exists, when signed out, or outside learning mode.
+        if (importedAddonSubtitles.isEmpty() &&
+            playerSettingsUiState.learningDataActive &&
+            !videoKey.isNullOrBlank() &&
+            relayAccessToken() != null
+        ) {
+            val episodeKey = relayEpisodeKey(
+                parentMetaId,
+                activeSeasonNumber,
+                activeEpisodeNumber,
+                activeVideoId,
+            )
+            if (episodeKey != null) {
+                val result = runCatching {
+                    fetchSubtitleFromRelayLibrary(episodeKey)
+                }.getOrNull()
+                if (result is RelayFetchResult.Ready &&
+                    (activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl) == videoKey
+                ) {
+                    runCatching {
+                        storeImportedSubtitleBytes(videoKey, result.fileName, result.bytes)
+                    }.onSuccess { record -> applyImportedSubtitleRecord(record) }
+                }
+            }
+        }
     }
 
     LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, preferredAudioLanguageTargets) {

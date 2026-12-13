@@ -56,6 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun SubtitleRelayDialog(
     uploadFileName: String,
     videoKey: String,
+    episodeKey: String?,
     onDismiss: () -> Unit,
     onFetched: (ImportedSubtitleRecord) -> Unit,
 ) {
@@ -94,7 +95,7 @@ internal fun SubtitleRelayDialog(
                             status = getString(Res.string.player_relay_status_uploading)
                             val newCode = generateRelayCode()
                             val uploadStatus = runCatching {
-                                uploadSubtitleToRelayWithToken(newCode, uploadFileName, srt)
+                                uploadSubtitleToRelayWithToken(newCode, uploadFileName, srt, episodeKey)
                             }.getOrDefault(0)
                             if (uploadStatus in 200..299) {
                                 SubtitleRelayStore.saveLastCode(newCode)
@@ -149,6 +150,17 @@ internal fun SubtitleRelayDialog(
                                     fetchSubtitleFromRelayWithToken(fetchCode)
                                 }.getOrNull()) {
                                     is RelayFetchResult.Ready -> {
+                                        // Also file it in the cloud library so a
+                                        // reinstall restores it automatically.
+                                        if (!episodeKey.isNullOrBlank()) {
+                                            runCatching {
+                                                saveSubtitleToRelayLibrary(
+                                                    episodeKey,
+                                                    result.fileName,
+                                                    result.bytes,
+                                                )
+                                            }
+                                        }
                                         val record = runCatching {
                                             storeImportedSubtitleBytes(
                                                 videoKey,

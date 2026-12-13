@@ -980,6 +980,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 activeEpisodeNumber,
             ),
             videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl.orEmpty(),
+            episodeKey = relayEpisodeKey(
+                parentMetaId,
+                activeSeasonNumber,
+                activeEpisodeNumber,
+                activeVideoId,
+            ),
             onDismiss = { showRelayDialog = false },
             onFetched = { record ->
                 showRelayDialog = false

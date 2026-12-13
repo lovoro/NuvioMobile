@@ -142,17 +142,23 @@ internal suspend fun uploadSubtitleToRelayWithToken(
     code: String,
     fileName: String,
     srt: String,
+    episodeKey: String? = null,
 ): Int {
     val token = relayAccessToken() ?: return 401
     val response = httpRequestRaw(
         method = "PUT",
         url = DefaultRelayBaseUrl + "/api/inbox/${code}" +
             "?name=" + percentEncodeUtf8(fileName),
-        headers = mapOf(
-            "Content-Type" to "text/plain; charset=utf-8",
-            "Authorization" to "Bearer ${token}",
-            "X-Supabase-Anon-Key" to AuthRepository.supabasePublishableKey(),
-        ),
+        headers = buildMap {
+            put("Content-Type", "text/plain; charset=utf-8")
+            put("Authorization", "Bearer ${token}")
+            put("X-Supabase-Anon-Key", AuthRepository.supabasePublishableKey())
+            // Lets the relay file the finished translation into the
+            // account's long-term library under this episode.
+            if (!episodeKey.isNullOrBlank()) {
+                put("X-Episode-Key", percentEncodeUtf8(episodeKey))
+            }
+        },
         body = srt,
     )
     return response.status
@@ -177,4 +183,71 @@ internal suspend fun fetchSubtitleFromRelayWithToken(code: String): RelayFetchRe
         404 -> RelayFetchResult.Pending
         else -> RelayFetchResult.Failed(response.status)
     }
+}
+
+/**
+ * Stable per-episode key for the cloud subtitle library: the series/movie
+ * meta id plus season/episode, so the same episode hits the same entry no
+ * matter which torrent or subtitle track was picked. Null when there is no
+ * usable identity (nothing to file under).
+ */
+internal fun relayEpisodeKey(
+    parentMetaId: String,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    videoId: String?,
+): String? {
+    val base = parentMetaId.trim().ifBlank { videoId?.trim().orEmpty() }
+    if (base.isBlank()) return null
+    val raw = if (seasonNumber != null && episodeNumber != null) {
+        "${base}:${seasonNumber}:${episodeNumber}"
+    } else {
+        base
+    }
+    return raw.replace(Regex("[^A-Za-z0-9._:\\-]"), "_").take(200)
+}
+
+private fun relayAuthHeaders(): Map<String, String>? {
+    val token = relayAccessToken() ?: return null
+    return mapOf(
+        "Authorization" to "Bearer ${token}",
+        "X-Supabase-Anon-Key" to AuthRepository.supabasePublishableKey(),
+    )
+}
+
+/** Downloads this episode's saved translation from the cloud library. */
+internal suspend fun fetchSubtitleFromRelayLibrary(episodeKey: String): RelayFetchResult {
+    val headers = relayAuthHeaders() ?: return RelayFetchResult.Failed(401)
+    val response = httpRequestRaw(
+        method = "GET",
+        url = DefaultRelayBaseUrl + "/api/library/" + percentEncodeUtf8(episodeKey),
+        headers = headers,
+        body = "",
+    )
+    return when (response.status) {
+        200 -> RelayFetchResult.Ready(
+            fileName = relayFileNameFromHeaders(response.headers) ?: "library.srt",
+            bytes = response.bodyBytes,
+        )
+        404 -> RelayFetchResult.Pending
+        else -> RelayFetchResult.Failed(response.status)
+    }
+}
+
+/** Files a fetched translation into the cloud library under [episodeKey]. */
+internal suspend fun saveSubtitleToRelayLibrary(
+    episodeKey: String,
+    fileName: String,
+    bytes: ByteArray,
+): Boolean {
+    val headers = relayAuthHeaders() ?: return false
+    val response = httpRequestRaw(
+        method = "PUT",
+        url = DefaultRelayBaseUrl + "/api/library/" + percentEncodeUtf8(episodeKey) +
+            "?name=" + percentEncodeUtf8(fileName),
+        headers = headers + ("Content-Type" to "application/octet-stream"),
+        body = "",
+        bodyBytes = bytes,
+    )
+    return response.status in 200..299
 }
