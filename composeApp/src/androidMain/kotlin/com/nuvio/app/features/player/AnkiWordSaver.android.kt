@@ -115,9 +115,12 @@ internal actual object AnkiWordSaver {
         british: Boolean,
     ): String {
         val resolver = context.contentResolver
-        val deckId = findOrCreateDeck(context)
-            ?: return "保存失败：无法创建牌组"
-        val modelId = findOrCreateModel(context, deckId)
+        // Probe: the decks endpoint throws Unknown URL on AnkiDroid 2.25.3
+        // even though the provider resolves. Fall back to the default deck
+        // (id 1) so saving still works; the result message says so.
+        val deckId = runCatching { findOrCreateDeck(context) }.getOrNull()
+        val effectiveDeckId = deckId ?: 1L
+        val modelId = findOrCreateModel(context, effectiveDeckId)
             ?: return "保存失败：无法创建卡片模板"
 
         val wordAudio = synthesizeAndAddMedia(context, word, "nuvio_${word}", british)
@@ -154,16 +157,17 @@ internal actual object AnkiWordSaver {
                 val cardUri = Uri.withAppendedPath(cardsUri, ord)
                 resolver.update(
                     cardUri,
-                    ContentValues().apply { put("deck_id", deckId) },
+                    ContentValues().apply { put("deck_id", effectiveDeckId) },
                     null,
                     null,
                 )
             }
         }
+        val deckNote = if (deckId == null) "（牌组接口不通，存入默认牌组）" else "「$DECK_NAME」"
         return if (wordAudio == null) {
-            "已保存到 Anki（发音生成失败，卡片无音频）"
+            "已保存到 Anki$deckNote（发音生成失败，卡片无音频）"
         } else {
-            "已保存到 Anki「$DECK_NAME」"
+            "已保存到 Anki$deckNote"
         }
     }
 
@@ -211,7 +215,7 @@ internal actual object AnkiWordSaver {
                     ".zh{margin-top:10px;color:#444}" +
                     ".source{margin-top:16px;color:#888;font-size:15px}",
             )
-            put("deck_id", deckId)
+            put("deck_id", effectiveDeckId)
             put("sort_field_index", 0)
         }
         val modelUri = resolver.insert(modelsUri, values) ?: return null
