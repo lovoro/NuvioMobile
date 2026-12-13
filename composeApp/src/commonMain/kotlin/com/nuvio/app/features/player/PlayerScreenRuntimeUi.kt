@@ -987,6 +987,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 activeVideoId,
             ),
             onDismiss = { showRelayDialog = false },
+            onBeforeUpload = { persistCurrentSourceSubtitlePreference() },
             onFetched = { record ->
                 showRelayDialog = false
                 settingsCoroutineScope.launch {

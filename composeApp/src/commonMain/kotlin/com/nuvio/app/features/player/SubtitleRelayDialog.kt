@@ -59,6 +59,7 @@ internal fun SubtitleRelayDialog(
     episodeKey: String?,
     onDismiss: () -> Unit,
     onFetched: (ImportedSubtitleRecord) -> Unit,
+    onBeforeUpload: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -90,6 +91,10 @@ internal fun SubtitleRelayDialog(
                             scope.launch { status = getString(Res.string.player_relay_status_no_cues) }
                             return@Button
                         }
+                        // Remember the source track being translated as the
+                        // series preference before the finished import
+                        // replaces it on screen.
+                        onBeforeUpload()
                         busy = true
                         scope.launch {
                             status = getString(Res.string.player_relay_status_uploading)

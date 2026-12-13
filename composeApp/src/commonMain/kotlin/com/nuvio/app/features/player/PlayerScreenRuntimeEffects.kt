@@ -354,6 +354,19 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
         importedSubtitlesLoadedVideoKey = videoKey
         refreshTracks()
+        // An imported subtitle for this episode (e.g. the relay
+        // translation) shows again on re-entry. It is selected for display
+        // only: the series preference keeps pointing at the original
+        // source track, so the next episode still matches by that.
+        if (importedAddonSubtitles.isNotEmpty() &&
+            !videoKey.isNullOrBlank() &&
+            importedAutoSelectVideoKey != videoKey &&
+            PlayerTrackPreferenceStorage.load(parentMetaId)?.subtitleType !=
+                PersistedSubtitleSelectionType.DISABLED
+        ) {
+            importedAutoSelectVideoKey = videoKey
+            selectAddonSubtitle(importedAddonSubtitles.last())
+        }
         // Cloud library restore: a translation finished earlier for this
         // episode (possibly before a reinstall) downloads and selects
         // itself, exactly like a manual relay fetch. Skipped when a local

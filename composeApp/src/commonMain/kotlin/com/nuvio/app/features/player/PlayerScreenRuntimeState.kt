@@ -96,6 +96,7 @@ internal class PlayerScreenRuntime(
     var addonSubtitles by mutableStateOf<List<AddonSubtitle>>(emptyList())
     var importedAddonSubtitles by mutableStateOf<List<AddonSubtitle>>(emptyList())
     var importedSubtitlesLoadedVideoKey by mutableStateOf<String?>(null)
+    var importedAutoSelectVideoKey by mutableStateOf<String?>(null)
     var isLoadingAddonSubtitles by mutableStateOf(false)
 
     var horizontalSafePadding: Dp = 0.dp

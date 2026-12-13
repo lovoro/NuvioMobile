@@ -108,6 +108,7 @@ internal fun PlayerScreenRuntime.persistInternalSubtitlePreference(track: Subtit
             addonSubtitleTitle = null,
             addonSubtitleLanguageTag = null,
             addonSubtitleAiTranslated = null,
+            addonSubtitleReleaseGroup = null,
         )
     }
 }
@@ -138,9 +139,39 @@ internal fun PlayerScreenRuntime.selectAddonSubtitle(addon: AddonSubtitle) {
  * relay): lists it with the video's imported subtitles and selects it, the
  * same end state as the import picker's success path.
  */
+/**
+ * True for subtitles imported into this video (file picker, relay
+ * translation, cloud-library restore). They belong to one episode only, so
+ * they must never become the series preference: the next episode would
+ * then match against the imported (Chinese/bilingual) identity instead of
+ * the original source track the translation came from.
+ */
+internal val AddonSubtitle.isImportedSubtitleEntry: Boolean
+    get() = id.startsWith("imported:") || url.isLocalSubtitleUri()
+
+/**
+ * Saves the currently selected source subtitle (the English track being
+ * translated) as the series preference, so the next episode restores by
+ * its identity (release group, subtitle id, addon) even after the
+ * translated import takes over the display. No-op when the current
+ * selection is itself an imported subtitle or nothing is selected.
+ */
+internal fun PlayerScreenRuntime.persistCurrentSourceSubtitlePreference() {
+    val addon = selectedAddonSubtitle
+    if (useCustomSubtitles && addon != null) {
+        if (!addon.isImportedSubtitleEntry) persistAddonSubtitlePreference(addon)
+        return
+    }
+    val track = subtitleTracks.firstOrNull { it.index == selectedSubtitleIndex }
+    if (track != null) persistInternalSubtitlePreference(track)
+}
+
 internal suspend fun PlayerScreenRuntime.applyImportedSubtitleRecord(
     record: ImportedSubtitleRecord,
 ) {
+    // Keep the original source track as the series preference before the
+    // imported translation replaces it on screen.
+    persistCurrentSourceSubtitlePreference()
     val entry = record.toAddonSubtitle()
     importedAddonSubtitles =
         (importedAddonSubtitles + entry).distinctBy { it.id }
@@ -148,6 +179,9 @@ internal suspend fun PlayerScreenRuntime.applyImportedSubtitleRecord(
 }
 
 internal fun PlayerScreenRuntime.persistAddonSubtitlePreference(subtitle: AddonSubtitle) {
+    // Imported subtitles are per-episode; persisting one would overwrite
+    // the series source-track preference (see isImportedSubtitleEntry).
+    if (subtitle.isImportedSubtitleEntry) return
     updateTrackPreference { current ->
         current.copy(
             subtitleType = PersistedSubtitleSelectionType.ADDON,
@@ -365,6 +399,15 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
                 if (!persistedUrl.isNullOrBlank() && persistedUrl.isLocalSubtitleUri()) {
                     val videoKey = activeVideoId?.takeIf { it.isNotBlank() } ?: activeSourceUrl
                     if (importedSubtitlesLoadedVideoKey != videoKey) return false
+                    // Legacy preference written by an imported subtitle of
+                    // another episode: its identity (Chinese/bilingual,
+                    // local file) must not steer this episode's matching.
+                    // Skip restore and let auto-selection run; the next
+                    // manual source pick re-saves a clean preference.
+                    if (importedAddonSubtitles.none { it.url == persistedUrl }) {
+                        trackPreferenceRestoreApplied = true
+                        return true
+                    }
                 }
                 val fetchKey = addonSubtitleFetchKey.takeUnless {
                     activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()
