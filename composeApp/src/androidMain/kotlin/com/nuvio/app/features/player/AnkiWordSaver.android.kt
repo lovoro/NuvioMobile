@@ -263,7 +263,7 @@ internal actual object AnkiWordSaver {
         return try {
             val values = ContentValues().apply {
                 put("file_uri", uri.toString())
-                put("preferred_name", preferredName.replace(" ", "_"))
+                put("preferred_name", preferredName.replace(" ", "_") + ".wav")
             }
             val returnUri = context.contentResolver.insert(
                 Uri.parse("content://${resolveAuthority(context)}/media"),

@@ -2020,6 +2020,7 @@ private fun LearningSubtitlePanel(
     var tappedWordToken by remember { mutableStateOf<String?>(null) }
     var tappedWordSentenceEn by remember { mutableStateOf("") }
     var tappedWordSentenceZh by remember { mutableStateOf("") }
+    var tappedWordTimeLabel by remember { mutableStateOf("") }
     var copyMenuCueKey by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val currentLineNumber = displayLineIndex?.let { (it + 1).coerceIn(1, cues.size) } ?: 0
@@ -2415,7 +2416,23 @@ private fun LearningSubtitlePanel(
                                                 onClick = {
                                                     onPause()
                                                     tappedWordSentenceEn = cue.text
-                                                    tappedWordSentenceZh = cue.translationText.orEmpty()
+                                                    tappedWordSentenceZh = cue.translationText
+                                                        ?.takeIf { it.isNotBlank() }
+                                                        ?: cues.firstOrNull { other ->
+                                                            !other.translationText.isNullOrBlank() &&
+                                                                other.startTimeMs < cue.endTimeMs &&
+                                                                other.endTimeMs > cue.startTimeMs
+                                                        }?.translationText.orEmpty()
+                                                    val totalSeconds = (cue.startTimeMs / 1000).coerceAtLeast(0)
+                                                    val hours = totalSeconds / 3600
+                                                    val minutes = (totalSeconds % 3600) / 60
+                                                    val seconds = totalSeconds % 60
+                                                    tappedWordTimeLabel = if (hours > 0) {
+                                                        "$hours:" + minutes.toString().padStart(2, '0') +
+                                                            ":" + seconds.toString().padStart(2, '0')
+                                                    } else {
+                                                        "$minutes:" + seconds.toString().padStart(2, '0')
+                                                    }
                                                     tappedWordToken = match.value
                                                 },
                                                 onLongClick = {
@@ -2641,7 +2658,11 @@ private fun LearningSubtitlePanel(
             token = token,
             sentenceEn = tappedWordSentenceEn,
             sentenceZh = tappedWordSentenceZh,
-            sourceLabel = sourceLabel,
+            sourceLabel = if (tappedWordTimeLabel.isBlank()) {
+                sourceLabel
+            } else {
+                "$sourceLabel · $tappedWordTimeLabel"
+            },
             onDismiss = { tappedWordToken = null },
         )
     }
