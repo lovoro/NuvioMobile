@@ -48,11 +48,11 @@ object AuthRepository {
      * (wordbook / subtitle relay), or null when not signed in with a
      * real account. Anonymous local sessions have no token.
      */
+    private var cachedAccessToken: String? = null
+
     fun currentAccessToken(): String? {
         if (AuthStorage.loadAnonymousUserId() != null) return null
-        return runCatching {
-            SupabaseProvider.client.auth.currentSessionOrNull()?.accessToken
-        }.getOrNull()?.takeIf { it.isNotBlank() }
+        return cachedAccessToken?.takeIf { it.isNotBlank() }
     }
 
     fun initialize() {
@@ -76,6 +76,7 @@ object AuthRepository {
                 if (AuthStorage.loadAnonymousUserId() != null) return@collect
                 when (status) {
                     is SessionStatus.Authenticated -> {
+                        cachedAccessToken = status.session.accessToken
                         val user = status.session.user
                         val userId = user?.id.orEmpty()
                         if (!validateRemoteSession(userId)) return@collect
@@ -88,6 +89,7 @@ object AuthRepository {
                         )
                     }
                     is SessionStatus.NotAuthenticated -> {
+                        cachedAccessToken = null
                         if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION)) {
                             resetAfterLostSession()
                         } else {
