@@ -172,21 +172,27 @@ internal actual object AnkiWordSaver {
     }
 
     private fun findOrCreateDeck(context: Context): Long? {
-        // Insert directly: the provider returns the existing deck's id when
-        // the name already exists. (Querying the deck list throws
-        // "Unknown URL" on some AnkiDroid versions.)
-        // AnkiDroid registers the matcher as "decks/" (trailing slash);
-        // on 2.25.3 the slash-less URI throws "Unknown URL".
+        // Query first: inserting an existing deck name throws
+        // "Deck name already exists" on AnkiDroid 2.25.3, which used to
+        // send every save after the first into the default deck.
+        val decksUri = Uri.parse("content://${resolveAuthority(context)}/decks/")
+        fun queryExisting(): Long? = runCatching {
+            context.contentResolver.query(decksUri, arrayOf("_id", "name"), null, null, null)
+                ?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(1) == DECK_NAME) return@use cursor.getLong(0)
+                    }
+                    null
+                }
+        }.getOrNull()
+        queryExisting()?.let { return it }
         val uri = runCatching {
             context.contentResolver.insert(
-                Uri.parse("content://${resolveAuthority(context)}/decks/"),
+                decksUri,
                 ContentValues().apply { put("deck_name", DECK_NAME) },
             )
-        }.getOrNull() ?: context.contentResolver.insert(
-            Uri.parse("content://${resolveAuthority(context)}/decks"),
-            ContentValues().apply { put("deck_name", DECK_NAME) },
-        ) ?: return null
-        return uri.lastPathSegment?.toLongOrNull()
+        }.getOrNull() ?: return queryExisting()
+        return uri.lastPathSegment?.toLongOrNull() ?: queryExisting()
     }
 
     private fun findOrCreateModel(context: Context, deckId: Long): Long? {
