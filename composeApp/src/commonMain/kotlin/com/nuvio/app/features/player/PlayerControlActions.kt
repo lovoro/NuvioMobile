@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -223,6 +224,7 @@ internal fun PlayerControlActions(
                                 importExportMenuOpen = true
                             },
                             iconSize = 22.dp,
+                            iconWidth = 44.dp,
                             tint = iconTint,
                         )
                         DropdownMenu(
@@ -303,13 +305,19 @@ internal fun PlayerAction(
     icon: ImageVector? = null,
     painter: Painter? = null,
     iconSize: Dp = 24.dp,
+    iconWidth: Dp? = null,
     tint: Color = Color.White,
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        val iconModifier = if (iconWidth != null) {
+            Modifier.width(iconWidth).height(iconSize)
+        } else {
+            Modifier.size(iconSize)
+        }
         if (painter != null) {
-            Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
+            Icon(painter, description, tint = tint, modifier = iconModifier)
         } else if (icon != null) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
+            Icon(icon, description, tint = tint, modifier = iconModifier)
         }
     }
 }
