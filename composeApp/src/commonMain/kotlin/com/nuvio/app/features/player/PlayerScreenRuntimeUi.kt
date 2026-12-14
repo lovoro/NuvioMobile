@@ -12,6 +12,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +39,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.Icon
@@ -83,6 +89,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -2038,6 +2049,36 @@ private fun LearningSubtitlePanel(
     var tappedWordSentenceZh by remember { mutableStateOf("") }
     var tappedWordTimeLabel by remember { mutableStateOf("") }
     var copyMenuCueKey by remember { mutableStateOf<String?>(null) }
+    var subtitleSearchOpen by remember { mutableStateOf(false) }
+    var subtitleSearchQuery by remember { mutableStateOf("") }
+    var subtitleSearchMatchPos by remember { mutableStateOf(-1) }
+    val subtitleSearchFocusRequester = remember { FocusRequester() }
+    val subtitleSearchMatches = remember(cues, subtitleSearchQuery) {
+        val query = subtitleSearchQuery.trim()
+        if (query.isEmpty()) {
+            emptyList()
+        } else {
+            cues.indices.filter { index ->
+                cues[index].displayText.contains(query, ignoreCase = true)
+            }
+        }
+    }
+    val subtitleSearchCurrentCueIndex = subtitleSearchMatches.getOrNull(subtitleSearchMatchPos)
+    fun jumpToSubtitleSearchMatch(pos: Int) {
+        if (subtitleSearchMatches.isEmpty()) return
+        val wrappedPos = ((pos % subtitleSearchMatches.size) + subtitleSearchMatches.size) %
+            subtitleSearchMatches.size
+        subtitleSearchMatchPos = wrappedPos
+        val cueIndex = subtitleSearchMatches[wrappedPos]
+        val cue = cues.getOrNull(cueIndex) ?: return
+        scrollAnchorCueKey = "${cue.startTimeMs}-${cue.endTimeMs}-${cue.text}"
+        scrollAnchorStartMs = cue.startTimeMs
+        repeatJob?.cancel()
+        repeatJob = null
+        repeatCueStartMs = cue.startTimeMs
+        onCueClick(cue)
+        controlScope.launch { listState.scrollToItem(cueIndex.coerceIn(0, cues.lastIndex)) }
+    }
     val clipboardManager = LocalClipboardManager.current
     val currentLineNumber = displayLineIndex?.let { (it + 1).coerceIn(1, cues.size) } ?: 0
 
@@ -2140,6 +2181,15 @@ private fun LearningSubtitlePanel(
         }
     }
 
+    LaunchedEffect(subtitleSearchQuery) {
+        subtitleSearchMatchPos = -1
+    }
+    LaunchedEffect(subtitleSearchOpen) {
+        if (subtitleSearchOpen) {
+            runCatching { subtitleSearchFocusRequester.requestFocus() }
+        }
+    }
+
     Column(
         modifier = modifier
             .background(Color(0xFFF3F4F6))
@@ -2159,21 +2209,136 @@ private fun LearningSubtitlePanel(
             LearningSubtitleStatus.ERROR -> "The selected subtitle could not be read. Check the subtitle source and try selecting it again."
             }
         }
-        Text(
-            text = when {
-                isWaitingForLiveSubtitles -> "Waiting for subtitles"
-                PlayerLearningSubtitleState.isLoadingFromCache -> "Loading from cache"
-                cues.isEmpty() && PlayerLearningSubtitleState.status == LearningSubtitleStatus.LOADING ->
-                    "Loading: ${loadingSubtitleName ?: "subtitle"}"
-                cues.isEmpty() -> "Subtitles"
-                PlayerLearningSubtitleState.status == LearningSubtitleStatus.PARTIAL ->
-                    "$currentLineNumber/${cues.size} lines · live capture"
-                else -> "$currentLineNumber/${cues.size} lines"
-            },
-            style = MaterialTheme.typography.titleSmall,
-            color = Color(0xFF262A30),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = when {
+                    isWaitingForLiveSubtitles -> "Waiting for subtitles"
+                    PlayerLearningSubtitleState.isLoadingFromCache -> "Loading from cache"
+                    cues.isEmpty() && PlayerLearningSubtitleState.status == LearningSubtitleStatus.LOADING ->
+                        "Loading: ${loadingSubtitleName ?: "subtitle"}"
+                    cues.isEmpty() -> "Subtitles"
+                    PlayerLearningSubtitleState.status == LearningSubtitleStatus.PARTIAL ->
+                        "$currentLineNumber/${cues.size} lines · live capture"
+                    else -> "$currentLineNumber/${cues.size} lines"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = Color(0xFF262A30),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+            if (subtitleSearchOpen) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline,
+                            shape = RoundedCornerShape(percent = 50),
+                        )
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (subtitleSearchQuery.isEmpty()) {
+                            Text(
+                                text = "搜索字幕",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        BasicTextField(
+                            value = subtitleSearchQuery,
+                            onValueChange = { subtitleSearchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { jumpToSubtitleSearchMatch(subtitleSearchMatchPos + 1) },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(subtitleSearchFocusRequester),
+                        )
+                    }
+                    if (subtitleSearchQuery.isNotBlank()) {
+                        Text(
+                            text = if (subtitleSearchMatches.isEmpty()) {
+                                "无匹配"
+                            } else {
+                                "${subtitleSearchMatchPos + 1}/${subtitleSearchMatches.size}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = subtitleSearchMatches.isNotEmpty()) {
+                                jumpToSubtitleSearchMatch(subtitleSearchMatchPos - 1)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "上一个",
+                            tint = if (subtitleSearchMatches.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = subtitleSearchMatches.isNotEmpty()) {
+                                jumpToSubtitleSearchMatch(subtitleSearchMatchPos + 1)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "下一个",
+                            tint = if (subtitleSearchMatches.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                subtitleSearchQuery = ""
+                                subtitleSearchMatchPos = -1
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "清除",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
         if (isWaitingForLiveSubtitles && cues.isNotEmpty()) {
             Text(
                 text = "Waiting for subtitles at ${formatLearningSubtitleTime(pendingLiveSeekPositionMs ?: positionMs)}...",
@@ -2245,8 +2410,20 @@ private fun LearningSubtitlePanel(
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color(0xFFFFFFFF))
                             .border(
-                                width = if (index == activeIndex) 1.5.dp else 1.dp,
-                                color = if (index == activeIndex) Color(0xFFB8C9DC) else Color(0xFFE1E3E7),
+                                width = if (index == subtitleSearchCurrentCueIndex) {
+                                    2.dp
+                                } else if (index == activeIndex) {
+                                    1.5.dp
+                                } else {
+                                    1.dp
+                                },
+                                color = if (index == subtitleSearchCurrentCueIndex) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (index == activeIndex) {
+                                    Color(0xFFB8C9DC)
+                                } else {
+                                    Color(0xFFE1E3E7)
+                                },
                                 shape = RoundedCornerShape(20.dp),
                             )
                             .combinedClickable(
@@ -2457,8 +2634,46 @@ private fun LearningSubtitlePanel(
                                             )
                                             .padding(horizontal = 2.dp, vertical = 0.dp),
                                     ) {
+                                        val searchQuery = subtitleSearchQuery.trim()
+                                        val tokenText = if (searchQuery.isEmpty() ||
+                                            !match.value.contains(searchQuery, ignoreCase = true)
+                                        ) {
+                                            AnnotatedString(match.value)
+                                        } else {
+                                            buildAnnotatedString {
+                                                var searchFrom = 0
+                                                while (searchFrom < match.value.length) {
+                                                    val hit = match.value.indexOf(
+                                                        searchQuery,
+                                                        startIndex = searchFrom,
+                                                        ignoreCase = true,
+                                                    )
+                                                    if (hit < 0) {
+                                                        append(match.value.substring(searchFrom))
+                                                        break
+                                                    }
+                                                    if (hit > searchFrom) {
+                                                        append(match.value.substring(searchFrom, hit))
+                                                    }
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            background = MaterialTheme.colorScheme.primaryContainer,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        ),
+                                                    ) {
+                                                        append(
+                                                            match.value.substring(
+                                                                hit,
+                                                                hit + searchQuery.length,
+                                                            ),
+                                                        )
+                                                    }
+                                                    searchFrom = hit + searchQuery.length
+                                                }
+                                            }
+                                        }
                                         Text(
-                                            text = match.value,
+                                            text = tokenText,
                                             style = MaterialTheme.typography.headlineSmall.copy(
                                                 fontFamily = rememberSubtitleFontFamily(subtitleStyle.appearance.fontId),
                                                 fontSize = (subtitleStyle.fontSizeSp - if (lineIsHighlightable) 0f else 2f).coerceAtLeast(1f).sp,
@@ -2600,6 +2815,39 @@ private fun LearningSubtitlePanel(
                     painter = appIconPainter(AppIconResource.PlayerMergeSubtitles),
                     contentDescription = "Merge subtitles",
                     tint = if (manualMergeActive) Color(0xFF3978C5) else Color(0xFF343A43),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = (-48).dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (subtitleSearchOpen) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable(enabled = cues.isNotEmpty()) {
+                        subtitleSearchOpen = !subtitleSearchOpen
+                        if (!subtitleSearchOpen) {
+                            subtitleSearchQuery = ""
+                            subtitleSearchMatchPos = -1
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = "搜索字幕",
+                    tint = if (subtitleSearchOpen) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(24.dp),
                 )
             }
