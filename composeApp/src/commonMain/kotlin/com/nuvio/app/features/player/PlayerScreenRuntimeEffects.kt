@@ -229,6 +229,34 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
 
     LaunchedEffect(p2pStreamingState, activeTorrentInfoHash) {
         val state = p2pStreamingState
+        if (activeTorrentInfoHash != null && state is P2pStreamingState.Connecting &&
+            state.phase == "recovering_torrent" &&
+            p2pResolvedSourceUrl != null
+        ) {
+            // The engine is rebuilding the torrent session (missing-payload
+            // recovery): drop the dead local URL but keep the position so
+            // playback resumes where it was once the new URL arrives.
+            activeInitialPositionMs = maxOf(
+                activeInitialPositionMs,
+                playbackSnapshot.positionMs.coerceAtLeast(0L),
+            )
+            initialSeekApplied = false
+            p2pResolvedSourceUrl = null
+            playerController = null
+            playerControllerSourceUrl = null
+            errorMessage = null
+            initialLoadCompleted = false
+        }
+        if (activeTorrentInfoHash != null && state is P2pStreamingState.Streaming &&
+            state.infoHash.isNotBlank() &&
+            state.infoHash == activeTorrentInfoHash.trim().lowercase() &&
+            p2pResolvedSourceUrl != state.localUrl
+        ) {
+            // Recovery produced a fresh local URL for the same torrent.
+            p2pResolvedSourceUrl = state.localUrl
+            errorMessage = null
+            initialLoadCompleted = false
+        }
         if (activeTorrentInfoHash != null && state is P2pStreamingState.Error) {
             p2pResolvedSourceUrl = null
             playerController = null

@@ -222,6 +222,7 @@ sealed class P2pStreamingState {
 
     data class Streaming(
         val localUrl: String,
+        val infoHash: String = "",
         val downloadSpeed: Long,
         val uploadSpeed: Long,
         val peers: Int,

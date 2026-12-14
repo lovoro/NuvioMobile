@@ -112,6 +112,15 @@ internal fun unexpectedStreamStopError(
     )
 }
 
+internal fun isMissingTorrentPayloadError(message: String?): Boolean {
+    val normalized = message?.lowercase() ?: return false
+    return "no such file" in normalized ||
+        "enoent" in normalized ||
+        "file not found" in normalized ||
+        "cannot find the file" in normalized ||
+        Regex("""\berrno[:= ]+2\b""").containsMatchIn(normalized)
+}
+
 internal fun unexpectedTorrentError(
     requestId: Long,
     eventTorrentId: String?,
@@ -143,6 +152,19 @@ actual object P2pStreamingEngine {
         val streamId: String?,
     )
 
+    private class StreamRetryContext(val request: P2pStreamRequest) {
+        @Volatile var generation: Long = 0L
+        @Volatile var missingPayloadRetryUsed: Boolean = false
+        @Volatile var recoveryInProgress: Boolean = false
+    }
+
+    private data class MissingPayloadRecovery(
+        val context: StreamRetryContext,
+        val torrentId: String,
+        val generation: Long,
+        val explicitStartSequence: Long,
+    )
+
     private val _state = MutableStateFlow<P2pStreamingState>(P2pStreamingState.Idle)
     actual val state: StateFlow<P2pStreamingState> = _state.asStateFlow()
     private val _cacheState = MutableStateFlow(P2pCacheUiState())
@@ -165,6 +187,8 @@ actual object P2pStreamingEngine {
     private var engineConfigurationKey: EngineConfigurationKey? = null
     private val knownTorrentIds = mutableSetOf<String>()
     private var diagnosticRequestSequence = 0L
+    private var activeStreamRetryContext: StreamRetryContext? = null
+    private var explicitStartSequence = 0L
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -176,7 +200,8 @@ actual object P2pStreamingEngine {
     }
 
     actual suspend fun startStream(request: P2pStreamRequest): String = withContext(Dispatchers.IO) {
-        startMutex.withLock { startStreamLocked(request) }
+        synchronized(lifecycleLock) { explicitStartSequence += 1 }
+        startMutex.withLock { startStreamLocked(request, StreamRetryContext(request)) }
     }
 
     actual suspend fun clearCache(): P2pCacheClearResult = withContext(Dispatchers.IO) {
@@ -205,7 +230,10 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private suspend fun startStreamLocked(request: P2pStreamRequest): String {
+    private suspend fun startStreamLocked(
+        request: P2pStreamRequest,
+        retryContext: StreamRetryContext,
+    ): String {
         val requestSequence = nextDiagnosticRequestSequence()
         val startedAtMs = SystemClock.elapsedRealtime()
         val phase = AtomicReference("stop_previous")
@@ -218,6 +246,10 @@ actual object P2pStreamingEngine {
         stopStreamNow(shutdownEngine = false)
         logPhase(requestSequence, startedAtMs, phase.get())
         val generation = beginStreamGeneration()
+        synchronized(lifecycleLock) {
+            retryContext.generation = generation
+            activeStreamRetryContext = retryContext
+        }
 
         var activeEngine: NuvioEngine? = null
         var payloadDownloadBaseline = 0L
@@ -309,6 +341,7 @@ actual object P2pStreamingEngine {
                     generation = generation,
                     state = P2pStreamingState.Streaming(
                         localUrl = stream.url,
+                        infoHash = canonicalHash,
                         downloadSpeed = initialAggregate.downloadRateBytesPerSecond,
                         uploadSpeed = initialAggregate.uploadRateBytesPerSecond,
                         peers = initialAggregate.connectedPeers,
@@ -351,6 +384,31 @@ actual object P2pStreamingEngine {
                     "generation=$generation error=${diagnosticMessage(error.message)}",
                 error,
             )
+            if (!retryContext.missingPayloadRetryUsed &&
+                isMissingTorrentPayloadError(error.message)
+            ) {
+                retryContext.missingPayloadRetryUsed = true
+                retryContext.recoveryInProgress = true
+                Log.w(
+                    DIAGNOSTIC_TAG,
+                    "start request=$requestSequence missing payload; rebuilding torrent session once",
+                )
+                try {
+                    withContext(NonCancellable) {
+                        cleanupFailedStart(
+                            generation = generation,
+                            activeEngine = activeEngine,
+                            preparedStream = preparedStream,
+                            attached = attached,
+                            terminalState = P2pStreamingState.Connecting(phase = "recovering_torrent"),
+                        )
+                        resetTorrentSession(request)
+                    }
+                    return startStreamLocked(request, retryContext)
+                } finally {
+                    retryContext.recoveryInProgress = false
+                }
+            }
             val terminalState = P2pStreamingState.Error(
                 error.message ?: localizedP2pUnknownTorrentError()
             )
@@ -415,6 +473,7 @@ actual object P2pStreamingEngine {
             val job = statsJob
             currentTorrentId = null
             currentStreamId = null
+            activeStreamRetryContext = null
             statsJob = null
             _state.value = P2pStreamingState.Idle
             value to job
@@ -434,6 +493,7 @@ actual object P2pStreamingEngine {
             val job = statsJob
             currentTorrentId = null
             currentStreamId = null
+            activeStreamRetryContext = null
             statsJob = null
             _state.value = terminalState
             value to job
@@ -475,6 +535,157 @@ actual object P2pStreamingEngine {
             throw cancellation
         } catch (error: Exception) {
             Log.w(TAG, "Error stopping Nuvio Engine stream route", error)
+        }
+    }
+
+
+    /**
+     * Drops every trace of one torrent session: the engine entry (resume
+     * data + payload), then — with the engine shut down so nothing can
+     * rewrite them — any state/cache files still named for this torrent.
+     * The next start re-adds the same infoHash from scratch instead of
+     * trusting resume data whose payload may have been reclaimed.
+     */
+    private suspend fun resetTorrentSession(
+        request: P2pStreamRequest,
+        torrentIdHint: String? = null,
+    ) {
+        val canonicalHash = runCatching { canonicalP2pInfoHash(request.infoHash) }.getOrNull()
+        val torrentIds = setOfNotNull(torrentIdHint, canonicalHash)
+        val activeEngine = engine
+        if (activeEngine != null) {
+            torrentIds.forEach { torrentId ->
+                try {
+                    activeEngine.removeTorrent(torrentId)
+                    Log.i(
+                        DIAGNOSTIC_TAG,
+                        "reset removed torrent=${diagnosticId(torrentId)}",
+                    )
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    Log.w(
+                        DIAGNOSTIC_TAG,
+                        "reset removeTorrent failed torrent=${diagnosticId(torrentId)} " +
+                            "error=${diagnosticMessage(error.message)}",
+                    )
+                }
+            }
+            closeEngine(activeEngine)
+        }
+        knownTorrentIds.removeAll(torrentIds)
+        val context = appContext ?: return
+        val stateDirectory = File(context.noBackupFilesDir, "nuvio-engine/state")
+        val cacheDirectory = File(context.cacheDir, "nuvio-engine")
+        torrentIds.forEach { torrentId ->
+            File(cacheDirectory, "payload/$torrentId").deleteRecursively()
+            File(cacheDirectory, "payload/payload/$torrentId").deleteRecursively()
+        }
+        if (stateDirectory.isDirectory && torrentIds.isNotEmpty()) {
+            val needles = torrentIds.map { it.lowercase() }
+            stateDirectory.walkTopDown()
+                .filter { entry ->
+                    entry != stateDirectory &&
+                        needles.any { needle -> needle in entry.name.lowercase() }
+                }
+                .sortedByDescending { it.path.length }
+                .forEach { entry -> entry.deleteRecursively() }
+        }
+        refreshCacheStateFromDisk()
+    }
+
+    /**
+     * Claims the one missing-payload rebuild for the active request when an
+     * unsolicited TorrentError matches it. Returns the recovery to run, or
+     * null when the event should fall through to the terminal-error path.
+     * [handled] is true when the event was consumed here (claimed, or a
+     * duplicate arriving while the rebuild is already running).
+     */
+    private fun claimMissingPayloadRecovery(
+        activeEngine: NuvioEngine,
+        eventTorrentId: String?,
+        requestId: Long,
+        message: String?,
+    ): Pair<MissingPayloadRecovery?, Boolean> = synchronized(lifecycleLock) {
+        if (engine !== activeEngine || requestId != 0L ||
+            eventTorrentId == null || currentTorrentId == null ||
+            eventTorrentId != currentTorrentId ||
+            !isMissingTorrentPayloadError(message)
+        ) {
+            return@synchronized null to false
+        }
+        val context = activeStreamRetryContext ?: return@synchronized null to false
+        if (context.recoveryInProgress) {
+            return@synchronized null to true
+        }
+        if (context.missingPayloadRetryUsed) {
+            return@synchronized null to false
+        }
+        context.missingPayloadRetryUsed = true
+        context.recoveryInProgress = true
+        // Keep the generation: the event can arrive while startStream is
+        // still publishing its result, and bumping it would cancel that
+        // call. Stop/new-start still invalidate the recovery by bumping.
+        val generation = streamGeneration
+        context.generation = generation
+        currentTorrentId = null
+        currentStreamId = null
+        statsJob?.cancel()
+        statsJob = null
+        _state.value = P2pStreamingState.Connecting(phase = "recovering_torrent")
+        Log.w(
+            DIAGNOSTIC_TAG,
+            "torrent error missing payload; rebuilding torrent session once " +
+                "torrent=${diagnosticId(eventTorrentId)} generation=$generation",
+        )
+        MissingPayloadRecovery(
+            context = context,
+            torrentId = eventTorrentId,
+            generation = generation,
+            explicitStartSequence = explicitStartSequence,
+        ) to true
+    }
+
+    private fun launchMissingPayloadRecovery(recovery: MissingPayloadRecovery) {
+        scope.launch {
+            try {
+                startMutex.withLock {
+                    val stillWanted = synchronized(lifecycleLock) {
+                        activeStreamRetryContext === recovery.context &&
+                            streamGeneration == recovery.generation &&
+                            explicitStartSequence == recovery.explicitStartSequence
+                    }
+                    if (!stillWanted) {
+                        Log.i(DIAGNOSTIC_TAG, "missing payload recovery superseded; skipping")
+                        return@withLock
+                    }
+                    stopStreamNow(shutdownEngine = false)
+                    // stopStreamNow detached and cleared the active context;
+                    // restore it so the rebuilt stream keeps its (spent)
+                    // retry budget and event identity.
+                    synchronized(lifecycleLock) {
+                        activeStreamRetryContext = recovery.context
+                        _state.value =
+                            P2pStreamingState.Connecting(phase = "recovering_torrent")
+                    }
+                    resetTorrentSession(recovery.context.request, recovery.torrentId)
+                    try {
+                        startStreamLocked(recovery.context.request, recovery.context)
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Exception) {
+                        // startStreamLocked already published the terminal
+                        // Error state; nothing further to retry.
+                        Log.e(
+                            DIAGNOSTIC_TAG,
+                            "missing payload recovery failed error=${diagnosticMessage(error.message)}",
+                            error,
+                        )
+                    }
+                }
+            } finally {
+                recovery.context.recoveryInProgress = false
+            }
         }
     }
 
@@ -584,20 +795,30 @@ actual object P2pStreamingEngine {
                 if (engine !== activeEngine) return@collect
                 when (event.type) {
                     NuvioEventType.TorrentError -> {
-                        val fallbackMessage = localizedP2pUnknownTorrentError()
-                        synchronized(lifecycleLock) {
-                            if (engine !== activeEngine) return@synchronized
-                            val terminalError = unexpectedTorrentError(
-                                requestId = event.requestId,
-                                eventTorrentId = event.torrentId,
-                                currentTorrentId = currentTorrentId,
-                                message = event.message,
-                                fallbackMessage = fallbackMessage,
-                            ) ?: return@synchronized
-                            streamGeneration += 1
-                            statsJob?.cancel()
-                            statsJob = null
-                            _state.value = terminalError
+                        val (recovery, handled) = claimMissingPayloadRecovery(
+                            activeEngine = activeEngine,
+                            eventTorrentId = event.torrentId,
+                            requestId = event.requestId,
+                            message = event.message,
+                        )
+                        if (recovery != null) {
+                            launchMissingPayloadRecovery(recovery)
+                        } else if (!handled) {
+                            val fallbackMessage = localizedP2pUnknownTorrentError()
+                            synchronized(lifecycleLock) {
+                                if (engine !== activeEngine) return@synchronized
+                                val terminalError = unexpectedTorrentError(
+                                    requestId = event.requestId,
+                                    eventTorrentId = event.torrentId,
+                                    currentTorrentId = currentTorrentId,
+                                    message = event.message,
+                                    fallbackMessage = fallbackMessage,
+                                ) ?: return@synchronized
+                                streamGeneration += 1
+                                statsJob?.cancel()
+                                statsJob = null
+                                _state.value = terminalError
+                            }
                         }
                     }
                     NuvioEventType.StreamStopped -> {

@@ -189,6 +189,16 @@ class P2pStreamingEngineAndroidTest {
     }
 
     @Test
+    fun missingPayloadErrorsAreRecognizedForSessionRebuild() {
+        assertTrue(isMissingTorrentPayloadError("No such file or directory"))
+        assertTrue(isMissingTorrentPayloadError("open failed: ENOENT"))
+        assertTrue(isMissingTorrentPayloadError("errno: 2"))
+        assertFalse(isMissingTorrentPayloadError("file write failed"))
+        assertFalse(isMissingTorrentPayloadError("disk cache budget is exceeded"))
+        assertFalse(isMissingTorrentPayloadError(null))
+    }
+
+    @Test
     fun nestedPayloadMovesToTheEnginePayloadDirectory() {
         val cacheDirectory = Files.createTempDirectory("nuvio-engine-cache-").toFile()
         try {
