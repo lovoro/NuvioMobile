@@ -223,8 +223,8 @@ internal fun PlayerControlActions(
                                 onInteraction()
                                 importExportMenuOpen = true
                             },
-                            iconSize = 22.dp,
-                            iconWidth = 44.dp,
+                            iconSize = 16.dp,
+                            iconWidth = 26.dp,
                             tint = iconTint,
                         )
                         DropdownMenu(
@@ -299,35 +299,36 @@ internal fun PlayerControlActions(
 }
 
 /**
- * Wide up/down swap glyph (import/export subtitles): two separate arrows
- * side by side in a 2:1 viewport, so it reads wide without stretching.
+ * Solid up/down arrows (import/export subtitles), user-approved design:
+ * filled chunky arrows close together, viewport 30x20, shown 26x16dp.
+ * Tint comes from the caller (system toolbar icon color).
  */
 private val WideSwapVertIcon: ImageVector =
     ImageVector.Builder(
         name = "WideSwapVert",
-        defaultWidth = 44.dp,
-        defaultHeight = 22.dp,
-        viewportWidth = 48f,
-        viewportHeight = 24f,
+        defaultWidth = 26.dp,
+        defaultHeight = 16.dp,
+        viewportWidth = 30f,
+        viewportHeight = 20f,
     ).apply {
         path(fill = androidx.compose.ui.graphics.SolidColor(Color.Black)) {
             // Up arrow (left)
-            moveTo(14f, 2.5f)
-            lineTo(19.5f, 9f)
-            lineTo(16f, 9f)
-            lineTo(16f, 21.5f)
-            lineTo(12f, 21.5f)
-            lineTo(12f, 9f)
-            lineTo(8.5f, 9f)
+            moveTo(9.5f, 1.5f)
+            lineTo(15f, 7.5f)
+            lineTo(12.5f, 7.5f)
+            lineTo(12.5f, 18.5f)
+            lineTo(6.5f, 18.5f)
+            lineTo(6.5f, 7.5f)
+            lineTo(4f, 7.5f)
             close()
             // Down arrow (right)
-            moveTo(34f, 21.5f)
-            lineTo(28.5f, 15f)
-            lineTo(32f, 15f)
-            lineTo(32f, 2.5f)
-            lineTo(36f, 2.5f)
-            lineTo(36f, 15f)
-            lineTo(39.5f, 15f)
+            moveTo(20.5f, 18.5f)
+            lineTo(15f, 12.5f)
+            lineTo(17.5f, 12.5f)
+            lineTo(17.5f, 1.5f)
+            lineTo(23.5f, 1.5f)
+            lineTo(23.5f, 12.5f)
+            lineTo(26f, 12.5f)
             close()
         }
     }.build()
