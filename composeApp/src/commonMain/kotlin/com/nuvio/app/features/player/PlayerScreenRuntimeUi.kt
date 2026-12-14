@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +91,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -2633,51 +2635,99 @@ private fun LearningSubtitlePanel(
                                             .padding(horizontal = 2.dp, vertical = 0.dp),
                                     ) {
                                         val searchQuery = subtitleSearchQuery.trim()
-                                        val tokenText = if (searchQuery.isEmpty() ||
-                                            !match.value.contains(searchQuery, ignoreCase = true)
-                                        ) {
-                                            AnnotatedString(match.value)
-                                        } else {
-                                            buildAnnotatedString {
-                                                var searchFrom = 0
-                                                while (searchFrom < match.value.length) {
-                                                    val hit = match.value.indexOf(
-                                                        searchQuery,
-                                                        startIndex = searchFrom,
-                                                        ignoreCase = true,
-                                                    )
-                                                    if (hit < 0) {
-                                                        append(match.value.substring(searchFrom))
-                                                        break
-                                                    }
-                                                    if (hit > searchFrom) {
-                                                        append(match.value.substring(searchFrom, hit))
-                                                    }
-                                                    withStyle(
-                                                        SpanStyle(
-                                                            background = Color(0xFFDCE9F5),
-                                                            color = Color(0xFF25282D),
-                                                        ),
-                                                    ) {
-                                                        append(
-                                                            match.value.substring(
-                                                                hit,
-                                                                hit + searchQuery.length,
-                                                            ),
+                                        // Hit ranges inside this token. The highlight
+                                        // background is drawn as a uniform rounded rect
+                                        // behind the text (below) instead of a SpanStyle
+                                        // background, whose per-glyph-run rectangles have
+                                        // square/inconsistent corners.
+                                        val searchHitRanges = remember(match.value, searchQuery) {
+                                            buildList {
+                                                if (searchQuery.isNotEmpty()) {
+                                                    var searchFrom = 0
+                                                    while (searchFrom < match.value.length) {
+                                                        val hit = match.value.indexOf(
+                                                            searchQuery,
+                                                            startIndex = searchFrom,
+                                                            ignoreCase = true,
                                                         )
+                                                        if (hit < 0) break
+                                                        add(hit until hit + searchQuery.length)
+                                                        searchFrom = hit + searchQuery.length
                                                     }
-                                                    searchFrom = hit + searchQuery.length
                                                 }
                                             }
                                         }
+                                        var tokenTextLayout by remember(match.value) {
+                                            mutableStateOf<TextLayoutResult?>(null)
+                                        }
+                                        val tokenText = if (searchHitRanges.isEmpty()) {
+                                            AnnotatedString(match.value)
+                                        } else {
+                                            buildAnnotatedString {
+                                                append(match.value)
+                                                searchHitRanges.forEach { range ->
+                                                    addStyle(
+                                                        SpanStyle(color = Color(0xFF25282D)),
+                                                        range.first,
+                                                        range.last + 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val tokenFontSizeSp =
+                                            (subtitleStyle.fontSizeSp - if (lineIsHighlightable) 0f else 2f)
+                                                .coerceAtLeast(1f)
                                         Text(
                                             text = tokenText,
                                             style = MaterialTheme.typography.headlineSmall.copy(
                                                 fontFamily = rememberSubtitleFontFamily(subtitleStyle.appearance.fontId),
-                                                fontSize = (subtitleStyle.fontSizeSp - if (lineIsHighlightable) 0f else 2f).coerceAtLeast(1f).sp,
+                                                fontSize = tokenFontSizeSp.sp,
                                                 fontWeight = if (subtitleStyle.bold) FontWeight.Bold else FontWeight.Normal,
                                             ),
                                             color = if (lineIsHighlightable) Color(0xFF25282D) else Color(0xFF50545B),
+                                            onTextLayout = { tokenTextLayout = it },
+                                            modifier = if (searchHitRanges.isEmpty()) {
+                                                Modifier
+                                            } else {
+                                                Modifier.drawBehind {
+                                                    val layout = tokenTextLayout ?: return@drawBehind
+                                                    val expandX = 1.5.dp.toPx()
+                                                    val corner = 4.dp.toPx()
+                                                    searchHitRanges.forEach { range ->
+                                                        var left = Float.MAX_VALUE
+                                                        var top = Float.MAX_VALUE
+                                                        var right = -Float.MAX_VALUE
+                                                        var bottom = -Float.MAX_VALUE
+                                                        for (offset in range) {
+                                                            if (offset !in 0 until layout.layoutInput.text.length) {
+                                                                continue
+                                                            }
+                                                            val box = layout.getBoundingBox(offset)
+                                                            left = minOf(left, box.left)
+                                                            top = minOf(top, box.top)
+                                                            right = maxOf(right, box.right)
+                                                            bottom = maxOf(bottom, box.bottom)
+                                                        }
+                                                        if (left == Float.MAX_VALUE) return@forEach
+                                                        // Centre a font-height band in the line box
+                                                        // so the rounded corners stay fully visible
+                                                        // inside the token instead of being clipped
+                                                        // by the word box.
+                                                        val insetY = (
+                                                            (bottom - top - tokenFontSizeSp.sp.toPx() * 1.18f) / 2f
+                                                            ).coerceAtLeast(1.dp.toPx())
+                                                        drawRoundRect(
+                                                            color = Color(0xFFDCE9F5),
+                                                            topLeft = Offset(left - expandX, top + insetY),
+                                                            size = Size(
+                                                                width = right - left + expandX * 2f,
+                                                                height = bottom - top - insetY * 2f,
+                                                            ),
+                                                            cornerRadius = CornerRadius(corner, corner),
+                                                        )
+                                                    }
+                                                }
+                                            },
                                         )
                                     }
                                 }
