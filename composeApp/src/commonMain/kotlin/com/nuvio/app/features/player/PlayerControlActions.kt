@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -44,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -310,7 +310,11 @@ internal fun PlayerAction(
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         val iconModifier = if (iconWidth != null) {
-            Modifier.width(iconWidth).height(iconSize)
+            // A wider box alone does nothing: the vector glyph is fitted
+            // preserving aspect ratio, so stretch it horizontally instead.
+            Modifier
+                .size(iconSize)
+                .graphicsLayer(scaleX = iconWidth / iconSize)
         } else {
             Modifier.size(iconSize)
         }

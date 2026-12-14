@@ -2212,10 +2212,9 @@ private fun LearningSubtitlePanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    top = if (subtitleSearchOpen) 4.dp else 0.dp,
-                    bottom = if (subtitleSearchOpen) 10.dp else 0.dp,
-                ),
+                // Fixed to the closed-state height (titleSmall line + 8dp
+                // vertical padding) so opening search never grows the panel.
+                .height(36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -2231,15 +2230,15 @@ private fun LearningSubtitlePanel(
                 },
                 style = MaterialTheme.typography.titleSmall,
                 color = Color(0xFF262A30),
-                modifier = Modifier.padding(
-                    horizontal = 8.dp,
-                    vertical = if (subtitleSearchOpen) 0.dp else 8.dp,
-                ),
+                modifier = Modifier.padding(horizontal = 8.dp),
             )
             if (subtitleSearchOpen) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        // Shorter than the 36dp row, leaving a small gap
+                        // above and below without expanding the panel.
+                        .height(30.dp)
                         .clip(RoundedCornerShape(percent = 50))
                         .background(Color(0xFFFFFFFF))
                         .border(
@@ -2247,7 +2246,7 @@ private fun LearningSubtitlePanel(
                             color = Color(0xFFE1E3E7),
                             shape = RoundedCornerShape(percent = 50),
                         )
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        .padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -2289,7 +2288,7 @@ private fun LearningSubtitlePanel(
                     }
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable(enabled = subtitleSearchMatches.isNotEmpty()) {
                                 jumpToSubtitleSearchMatch(subtitleSearchMatchPos - 1)
@@ -2309,7 +2308,7 @@ private fun LearningSubtitlePanel(
                     }
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable(enabled = subtitleSearchMatches.isNotEmpty()) {
                                 jumpToSubtitleSearchMatch(subtitleSearchMatchPos + 1)
@@ -2329,7 +2328,7 @@ private fun LearningSubtitlePanel(
                     }
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable {
                                 subtitleSearchQuery = ""
