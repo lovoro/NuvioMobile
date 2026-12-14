@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -124,6 +125,7 @@ internal fun SubtitleRelayDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
                         value = code,
@@ -132,6 +134,31 @@ internal fun SubtitleRelayDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            val copyCode = normalizeRelayCode(code)
+                            if (!isValidRelayCode(copyCode)) {
+                                scope.launch {
+                                    status = getString(Res.string.player_relay_status_bad_code)
+                                }
+                                return@TextButton
+                            }
+                            scope.launch {
+                                clipboard.setText(
+                                    AnnotatedString(relayAiInstructions(DefaultRelayBaseUrl, copyCode)),
+                                )
+                                status = getString(Res.string.player_relay_status_copied)
+                            }
+                        },
+                    ) {
+                        Text(stringResource(Res.string.player_relay_copy_instructions), maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
                     Button(
                         enabled = !busy,
                         onClick = {
@@ -197,31 +224,6 @@ internal fun SubtitleRelayDialog(
                         },
                     ) {
                         Text(stringResource(Res.string.player_relay_fetch))
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
-                ) {
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            val copyCode = normalizeRelayCode(code)
-                            if (!isValidRelayCode(copyCode)) {
-                                scope.launch {
-                                    status = getString(Res.string.player_relay_status_bad_code)
-                                }
-                                return@TextButton
-                            }
-                            scope.launch {
-                                clipboard.setText(
-                                    AnnotatedString(relayAiInstructions(DefaultRelayBaseUrl, copyCode)),
-                                )
-                                status = getString(Res.string.player_relay_status_copied)
-                            }
-                        },
-                    ) {
-                        Text(stringResource(Res.string.player_relay_copy_instructions))
                     }
                 }
                 status?.let { message ->
