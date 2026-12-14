@@ -2071,12 +2071,10 @@ private fun LearningSubtitlePanel(
         subtitleSearchMatchPos = wrappedPos
         val cueIndex = subtitleSearchMatches[wrappedPos]
         val cue = cues.getOrNull(cueIndex) ?: return
+        // Search navigation only scrolls the list; it must not seek playback.
+        // Tapping the cue card itself is what jumps the video.
         scrollAnchorCueKey = "${cue.startTimeMs}-${cue.endTimeMs}-${cue.text}"
         scrollAnchorStartMs = cue.startTimeMs
-        repeatJob?.cancel()
-        repeatJob = null
-        repeatCueStartMs = cue.startTimeMs
-        onCueClick(cue)
         controlScope.launch { listState.scrollToItem(cueIndex.coerceIn(0, cues.lastIndex)) }
     }
     val clipboardManager = LocalClipboardManager.current
@@ -2233,10 +2231,10 @@ private fun LearningSubtitlePanel(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(percent = 50))
-                        .background(MaterialTheme.colorScheme.surface)
+                        .background(Color(0xFFFFFFFF))
                         .border(
                             width = 1.dp,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = Color(0xFFE1E3E7),
                             shape = RoundedCornerShape(percent = 50),
                         )
                         .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -2247,7 +2245,7 @@ private fun LearningSubtitlePanel(
                             Text(
                                 text = "搜索字幕",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color(0xFF9299A3),
                             )
                         }
                         BasicTextField(
@@ -2255,9 +2253,9 @@ private fun LearningSubtitlePanel(
                             onValueChange = { subtitleSearchQuery = it },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = Color(0xFF25282D),
                             ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            cursorBrush = SolidColor(Color(0xFF3978C5)),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = { jumpToSubtitleSearchMatch(subtitleSearchMatchPos + 1) },
@@ -2275,7 +2273,7 @@ private fun LearningSubtitlePanel(
                                 "${subtitleSearchMatchPos + 1}/${subtitleSearchMatches.size}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color(0xFF9299A3),
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
@@ -2292,9 +2290,9 @@ private fun LearningSubtitlePanel(
                             Icons.Rounded.KeyboardArrowUp,
                             contentDescription = "上一个",
                             tint = if (subtitleSearchMatches.isNotEmpty()) {
-                                MaterialTheme.colorScheme.onSurface
+                                Color(0xFF343A43)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Color(0xFFB8BEC8)
                             },
                             modifier = Modifier.size(22.dp),
                         )
@@ -2312,9 +2310,9 @@ private fun LearningSubtitlePanel(
                             Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "下一个",
                             tint = if (subtitleSearchMatches.isNotEmpty()) {
-                                MaterialTheme.colorScheme.onSurface
+                                Color(0xFF343A43)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Color(0xFFB8BEC8)
                             },
                             modifier = Modifier.size(22.dp),
                         )
@@ -2332,7 +2330,7 @@ private fun LearningSubtitlePanel(
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "清除",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = Color(0xFF9299A3),
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -2411,14 +2409,14 @@ private fun LearningSubtitlePanel(
                             .background(Color(0xFFFFFFFF))
                             .border(
                                 width = if (index == subtitleSearchCurrentCueIndex) {
-                                    2.dp
+                                    1.5.dp
                                 } else if (index == activeIndex) {
                                     1.5.dp
                                 } else {
                                     1.dp
                                 },
                                 color = if (index == subtitleSearchCurrentCueIndex) {
-                                    MaterialTheme.colorScheme.primary
+                                    Color(0xFFB8C9DC)
                                 } else if (index == activeIndex) {
                                     Color(0xFFB8C9DC)
                                 } else {
@@ -2657,8 +2655,8 @@ private fun LearningSubtitlePanel(
                                                     }
                                                     withStyle(
                                                         SpanStyle(
-                                                            background = MaterialTheme.colorScheme.primaryContainer,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            background = Color(0xFFDCE9F5),
+                                                            color = Color(0xFF25282D),
                                                         ),
                                                     ) {
                                                         append(
@@ -2824,13 +2822,6 @@ private fun LearningSubtitlePanel(
                     .offset(x = (-48).dp)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (subtitleSearchOpen) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                    )
                     .clickable(enabled = cues.isNotEmpty()) {
                         subtitleSearchOpen = !subtitleSearchOpen
                         if (!subtitleSearchOpen) {
@@ -2844,9 +2835,9 @@ private fun LearningSubtitlePanel(
                     Icons.Rounded.Search,
                     contentDescription = "搜索字幕",
                     tint = if (subtitleSearchOpen) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                        Color(0xFF3978C5)
                     } else {
-                        MaterialTheme.colorScheme.primary
+                        Color(0xFF343A43)
                     },
                     modifier = Modifier.size(24.dp),
                 )
