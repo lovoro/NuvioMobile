@@ -247,9 +247,10 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             errorMessage = null
             initialLoadCompleted = false
         }
-        if (activeTorrentInfoHash != null && state is P2pStreamingState.Streaming &&
+        val activeInfoHash = activeTorrentInfoHash
+        if (activeInfoHash != null && state is P2pStreamingState.Streaming &&
             state.infoHash.isNotBlank() &&
-            state.infoHash == activeTorrentInfoHash.trim().lowercase() &&
+            state.infoHash == activeInfoHash.trim().lowercase() &&
             p2pResolvedSourceUrl != state.localUrl
         ) {
             // Recovery produced a fresh local URL for the same torrent.
