@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,9 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -218,7 +218,7 @@ internal fun PlayerControlActions(
                     Box {
                         PlayerAction(
                             description = "导入/导出字幕",
-                            icon = Icons.Rounded.SwapVert,
+                            icon = WideSwapVertIcon,
                             onClick = {
                                 onInteraction()
                                 importExportMenuOpen = true
@@ -298,6 +298,40 @@ internal fun PlayerControlActions(
     }
 }
 
+/**
+ * Wide up/down swap glyph (import/export subtitles): two separate arrows
+ * side by side in a 2:1 viewport, so it reads wide without stretching.
+ */
+private val WideSwapVertIcon: ImageVector =
+    ImageVector.Builder(
+        name = "WideSwapVert",
+        defaultWidth = 44.dp,
+        defaultHeight = 22.dp,
+        viewportWidth = 48f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = androidx.compose.ui.graphics.SolidColor(Color.Black)) {
+            // Up arrow (left)
+            moveTo(14f, 2.5f)
+            lineTo(19.5f, 9f)
+            lineTo(16f, 9f)
+            lineTo(16f, 21.5f)
+            lineTo(12f, 21.5f)
+            lineTo(12f, 9f)
+            lineTo(8.5f, 9f)
+            close()
+            // Down arrow (right)
+            moveTo(34f, 21.5f)
+            lineTo(28.5f, 15f)
+            lineTo(32f, 15f)
+            lineTo(32f, 2.5f)
+            lineTo(36f, 2.5f)
+            lineTo(36f, 15f)
+            lineTo(39.5f, 15f)
+            close()
+        }
+    }.build()
+
 @Composable
 internal fun PlayerAction(
     description: String,
@@ -310,11 +344,7 @@ internal fun PlayerAction(
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         val iconModifier = if (iconWidth != null) {
-            // A wider box alone does nothing: the vector glyph is fitted
-            // preserving aspect ratio, so stretch it horizontally instead.
-            Modifier
-                .size(iconSize)
-                .graphicsLayer(scaleX = iconWidth / iconSize)
+            Modifier.width(iconWidth).height(iconSize)
         } else {
             Modifier.size(iconSize)
         }
