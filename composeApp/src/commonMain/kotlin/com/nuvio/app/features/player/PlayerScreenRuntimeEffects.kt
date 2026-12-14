@@ -364,7 +364,12 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             PlayerTrackPreferenceStorage.load(parentMetaId)?.subtitleType !=
                 PersistedSubtitleSelectionType.DISABLED
         ) {
-            importedAutoSelectVideoKey = videoKey
+            // Only consume the one-shot marker once the engine exists: if
+            // it is not ready yet, the selection below still records the
+            // choice, and the controller-ready effect re-attaches it.
+            if (playerController != null) {
+                importedAutoSelectVideoKey = videoKey
+            }
             selectAddonSubtitle(importedAddonSubtitles.last())
         }
         // Cloud library restore: a translation finished earlier for this
@@ -395,6 +400,20 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
                 }
             }
         }
+    }
+
+    // A subtitle selected before the engine was ready (cold re-entry
+    // auto-selecting the imported translation) had its attach swallowed
+    // by the null controller, leaving the selection shown but never
+    // loaded. Re-attach the current selection when a controller arrives
+    // or is replaced. Wait out an engine-switch carry-over first so the
+    // two restores do not fight; re-attaching the same selection after
+    // it finishes is harmless.
+    LaunchedEffect(playerController, pendingEngineSwitchTrackPreference == null) {
+        if (playerController == null) return@LaunchedEffect
+        if (pendingEngineSwitchTrackPreference != null) return@LaunchedEffect
+        if (!useCustomSubtitles || selectedAddonSubtitle == null) return@LaunchedEffect
+        reloadLearningSelectionAfterModeEnabled()
     }
 
     LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, preferredAudioLanguageTargets) {
