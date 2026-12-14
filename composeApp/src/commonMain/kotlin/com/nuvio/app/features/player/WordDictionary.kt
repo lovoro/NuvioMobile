@@ -15,6 +15,13 @@ internal expect object WordDictionaryStorage {
 }
 
 /**
+ * Anki save entry is currently disabled (2026-12-14): saving a word only
+ * goes to the built-in wordbook. The AnkiWordSaver implementation is kept;
+ * flip this to true to restore the Anki copy and its status message.
+ */
+internal const val ANKI_SAVE_ENABLED = false
+
+/**
  * Saves a tapped word into AnkiDroid (deck "Nuvio 生词") with the whole
  * sentence, its translation, the source title/episode and TTS audio.
  * Returns a user-facing result message.

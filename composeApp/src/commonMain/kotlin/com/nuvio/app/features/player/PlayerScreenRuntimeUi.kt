@@ -2210,7 +2210,12 @@ private fun LearningSubtitlePanel(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (subtitleSearchOpen) 4.dp else 0.dp,
+                    bottom = if (subtitleSearchOpen) 10.dp else 0.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -2226,7 +2231,10 @@ private fun LearningSubtitlePanel(
                 },
                 style = MaterialTheme.typography.titleSmall,
                 color = Color(0xFF262A30),
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier = Modifier.padding(
+                    horizontal = 8.dp,
+                    vertical = if (subtitleSearchOpen) 0.dp else 8.dp,
+                ),
             )
             if (subtitleSearchOpen) {
                 Row(
@@ -3330,7 +3338,7 @@ private fun WordLookupDialog(
                                                 ),
                                             )
                                         }
-                                        val ankiStatus = AnkiWordSaver.save(
+                                        val ankiStatus = if (ANKI_SAVE_ENABLED) AnkiWordSaver.save(
                                             word = wordEntry.word,
                                             phonetic = if (british && wordEntry.ukPhonetic.isNotBlank()) {
                                                 wordEntry.ukPhonetic
@@ -3343,8 +3351,12 @@ private fun WordLookupDialog(
                                             sentenceZh = sentenceZh,
                                             source = sourceLabel,
                                             british = british,
-                                        )
-                                        saveStatus = "已保存到生词本 · ${ankiStatus}"
+                                        ) else null
+                                        saveStatus = if (ankiStatus != null) {
+                                            "已保存到生词本 · ${ankiStatus}"
+                                        } else {
+                                            "已保存到生词本"
+                                        }
                                         saving = false
                                     }
                                 }
