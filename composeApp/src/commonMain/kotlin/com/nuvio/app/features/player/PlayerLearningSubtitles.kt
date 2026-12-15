@@ -463,6 +463,19 @@ object PlayerLearningSubtitleState {
         private set
     var isLiveCapture by mutableStateOf(false)
         private set
+    // Progressive embedded extraction (parser appends / Matroska prefetch)
+    // publishes a PARTIAL timeline that legitimately lags the playhead --
+    // e.g. extraction pauses while the screen is locked, so after a long
+    // lock the last loaded cue can end minutes before the playback
+    // position. The panel must keep counting and following in that state
+    // (like live capture), instead of demanding the timeline already cover
+    // the position. This marker is deliberately separate from
+    // isLiveCapture: partial extraction must not trigger live-capture seek
+    // waiting or cue closing. It is set by the partial publish funnels and
+    // cleared whenever a complete list, a new selection, live capture, or
+    // a clear takes over.
+    var isPartialCapture by mutableStateOf(false)
+        private set
     var isLoadingFromCache by mutableStateOf(false)
         private set
 
@@ -973,6 +986,7 @@ object PlayerLearningSubtitleState {
     }
 
     fun mergePrefetched(newCues: List<LearningSubtitleCue>) {
+        if (!completeExtractionLoaded) isPartialCapture = true
         invalidatePartialCueIndex()
         prefetchedCues = mergeCueLists(prefetchedCues, newCues)
         publishCombined(cues)
@@ -987,6 +1001,7 @@ object PlayerLearningSubtitleState {
         setManualMergeAction(null)
         resetManualMergeTarget()
         isLiveCapture = true
+        isPartialCapture = false
         loadingSubtitleName = subtitleName?.takeIf { it.isNotBlank() }
         cues = emptyList()
         refreshTranslationProgress()
@@ -1050,6 +1065,7 @@ object PlayerLearningSubtitleState {
     fun setStatus(newStatus: LearningSubtitleStatus) {
         invalidatePartialCueIndex()
         isLiveCapture = false
+        isPartialCapture = false
         mutableStatus = newStatus
         if (newStatus != LearningSubtitleStatus.LOADING) loadingSubtitleName = null
         if (newStatus != LearningSubtitleStatus.READY) {
@@ -1063,6 +1079,7 @@ object PlayerLearningSubtitleState {
         resetRealtimeTranslationQueue(clearAction = true)
         resetManualMergeTarget()
         isLiveCapture = false
+        isPartialCapture = false
         // Loading a new cue batch does not own the translation action lifecycle.
         // The player registers/replaces the action when a subtitle is selected; clearing it
         // here can leave a successfully loaded Sidecar subtitle with no manual action.
@@ -1089,6 +1106,7 @@ object PlayerLearningSubtitleState {
      */
     fun appendPartialCues(newCues: List<LearningSubtitleCue>) {
         if (completeExtractionLoaded || newCues.isEmpty()) return
+        isPartialCapture = true
         if (!uiVisibleState.value) {
             val pending = deferredAppendCues ?: mutableListOf<LearningSubtitleCue>()
                 .also { deferredAppendCues = it }
@@ -1126,6 +1144,7 @@ object PlayerLearningSubtitleState {
     fun updatePartial(newCues: List<LearningSubtitleCue>) {
         invalidatePartialCueIndex()
         if (completeExtractionLoaded) return
+        isPartialCapture = true
         publishCombined(newCues
             .asSequence()
             .filter { it.text.isNotBlank() && it.endTimeMs > it.startTimeMs }
@@ -1144,6 +1163,7 @@ object PlayerLearningSubtitleState {
         lockDiagPublish()
         invalidatePartialCueIndex()
         isLiveCapture = false
+        isPartialCapture = false
         completeExtractionLoaded = true
         val translatedPartialCues = prefetchedCues
         prefetchedCues = emptyList()
@@ -1166,6 +1186,7 @@ object PlayerLearningSubtitleState {
         setManualMergeAction(null)
         resetManualMergeTarget()
         isLiveCapture = false
+        isPartialCapture = false
         manualTranslationEnabled = true
         manualTranslationDisabledMessage = null
         translationMessage = null

@@ -1,7 +1,8 @@
 package com.nuvio.app.features.player
 
 import kotlin.test.Test
-import kotlin.test.assertEquals\nimport kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PlayerLearningSubtitlesTest {
 
@@ -307,6 +308,48 @@ class PlayerLearningSubtitlesTest {
     }
 
     @Test
+    fun partialCaptureMarkerTracksProgressiveExtractionAndResetsOnCompleteOrLive() {
+        PlayerLearningSubtitleState.clear()
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+
+        // Each progressive publish funnel marks the timeline as partial so
+        // the panel keeps counting/following while extraction lags the
+        // playhead (e.g. it pauses while the screen is locked).
+        PlayerLearningSubtitleState.beginLoading()
+        PlayerLearningSubtitleState.appendPartialCues(listOf(cue(1_000L, 2_000L, "First")))
+        assertEquals(true, PlayerLearningSubtitleState.isPartialCapture)
+        assertEquals(false, PlayerLearningSubtitleState.isLiveCapture)
+
+        PlayerLearningSubtitleState.beginLoading()
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+        PlayerLearningSubtitleState.updatePartial(listOf(cue(1_000L, 2_000L, "First")))
+        assertEquals(true, PlayerLearningSubtitleState.isPartialCapture)
+
+        PlayerLearningSubtitleState.beginLoading()
+        PlayerLearningSubtitleState.mergePrefetched(listOf(cue(1_000L, 2_000L, "First")))
+        assertEquals(true, PlayerLearningSubtitleState.isPartialCapture)
+
+        // A complete list takes over: no longer partial, and later partial
+        // funnels cannot re-mark the completed timeline.
+        PlayerLearningSubtitleState.update(listOf(cue(1_000L, 2_000L, "First")))
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+        PlayerLearningSubtitleState.mergePrefetched(listOf(cue(3_000L, 4_000L, "Second")))
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+        PlayerLearningSubtitleState.appendPartialCues(listOf(cue(3_000L, 4_000L, "Second")))
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+
+        // Live capture and partial capture are mutually exclusive.
+        PlayerLearningSubtitleState.beginLoading()
+        PlayerLearningSubtitleState.appendPartialCues(listOf(cue(1_000L, 2_000L, "First")))
+        PlayerLearningSubtitleState.beginLiveCapture()
+        assertEquals(true, PlayerLearningSubtitleState.isLiveCapture)
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+
+        PlayerLearningSubtitleState.clear()
+        assertEquals(false, PlayerLearningSubtitleState.isPartialCapture)
+    }
+
+    @Test
     fun capturesEmbeddedCueGroupsAsExplicitlyPartialPlaybackSamples() {
         PlayerLearningSubtitleState.clear()
         PlayerLearningSubtitleState.beginLiveCapture()
@@ -476,7 +519,7 @@ class PlayerLearningSubtitlesTest {
         assertEquals(5..9, findLearningSubtitleWordRange(text, 0L, 2_000L, 0L))
         assertEquals(25..29, findLearningSubtitleWordRange(text, 0L, 2_000L, 1_900L))
     }
-\n
+
     @Test
     fun multilineSubtitleLineBreakDelaysHighlightingOfTheFollowingLine() {
         val text = "We made some\ngreat progress today."

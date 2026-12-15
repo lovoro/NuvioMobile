@@ -2030,13 +2030,20 @@ private fun LearningSubtitlePanel(
         }
     }
     val isLiveCapture = PlayerLearningSubtitleState.isLiveCapture
+    // Progressive extraction may lag the playhead (e.g. it pauses while the
+    // screen is locked); counting/following must not wait for the partial
+    // timeline to cover the position. Only the coverage gate is shared with
+    // live capture -- seek waiting and cue closing stay live-only below.
+    val isPartialCapture = PlayerLearningSubtitleState.isPartialCapture
     val scrollTargetIndex = remember(cues, positionMs, isLiveCapture, prefixMaxEndMs) {
         if (isLiveCapture) findLiveCaptureLearningSubtitleScrollIndex(cues, prefixMaxEndMs, positionMs)
         else findLearningSubtitleScrollIndex(cues, positionMs)
     }
     val timelineCoversPosition = subtitleStatus == LearningSubtitleStatus.READY ||
         (cues.lastOrNull()?.endTimeMs ?: Long.MIN_VALUE) >= positionMs
-    val displayLineIndex = scrollTargetIndex.takeIf { cues.isNotEmpty() && (isLiveCapture || timelineCoversPosition) }
+    val displayLineIndex = scrollTargetIndex.takeIf {
+        cues.isNotEmpty() && (isLiveCapture || isPartialCapture || timelineCoversPosition)
+    }
     val listState = rememberLazyListState()
     var scrollAnchorCueKey by remember { mutableStateOf<String?>(null) }
     var scrollAnchorStartMs by remember { mutableStateOf<Long?>(null) }
@@ -2090,7 +2097,7 @@ private fun LearningSubtitlePanel(
     var waitingMarkerScrollPositionMs by remember { mutableStateOf<Long?>(null) }
     val isWaitingForLiveSubtitles = isLiveCapture && pendingLiveSeekPositionMs != null
 
-    LaunchedEffect(cues, positionMs, isScrubbing, seekRequestId, seekRequestPositionMs, isLiveCapture, subtitleStatus) {
+    LaunchedEffect(cues, positionMs, isScrubbing, seekRequestId, seekRequestPositionMs, isLiveCapture, isPartialCapture, subtitleStatus) {
         if (isScrubbing) return@LaunchedEffect
         val explicitSeek = seekRequestId != handledSeekRequestId && seekRequestPositionMs != null
         val previousPositionMs = lastObservedPositionMs
@@ -2122,7 +2129,7 @@ private fun LearningSubtitlePanel(
         } else findLearningSubtitleScrollIndex(cues, effectivePositionMs)
         val targetCue = cues.getOrNull(targetIndex)
 
-        if (!isLiveCapture) {
+        if (!isLiveCapture && !isPartialCapture) {
             val coversTarget = subtitleStatus == LearningSubtitleStatus.READY ||
                 (cues.lastOrNull()?.endTimeMs ?: Long.MIN_VALUE) >= effectivePositionMs
             if (!coversTarget) return@LaunchedEffect
