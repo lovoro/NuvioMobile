@@ -1651,9 +1651,23 @@ internal fun findLatestLearningSubtitleIndexAtOrBefore(
 internal fun findLearningSubtitleScrollIndex(
     cues: List<LearningSubtitleCue>,
     positionMs: Long,
+): Int = findLearningSubtitleScrollIndex(
+    cues = cues,
+    prefixMaxEndMs = buildLearningSubtitlePrefixMaxEndMs(cues),
+    positionMs = positionMs,
+)
+
+/**
+ * Same lookup reusing a caller-built [prefixMaxEndMs] for [cues], so per-frame
+ * callers do not rebuild the prefix list on every position update.
+ */
+internal fun findLearningSubtitleScrollIndex(
+    cues: List<LearningSubtitleCue>,
+    prefixMaxEndMs: List<Long>,
+    positionMs: Long,
 ): Int {
     if (cues.isEmpty()) return -1
-    val activeIndex = findLearningSubtitleIndex(cues, positionMs)
+    val activeIndex = findLearningSubtitleIndex(cues, prefixMaxEndMs, positionMs)
     if (activeIndex >= 0) return activeIndex
 
     var low = 0

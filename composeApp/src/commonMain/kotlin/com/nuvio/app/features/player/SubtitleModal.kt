@@ -100,23 +100,42 @@ fun SubtitleModal(
     modifier: Modifier = Modifier,
     supportsAssStyleCustomization: Boolean = false,
 ) {
-    val effectiveSelectedAddonSubtitle = selectedAddonSubtitle
-        ?: addonSubtitles.findSelectedAddon(selectedAddonSubtitleId)
-    val playbackLanguageKey = selectedSubtitleLanguageKey(
-        subtitleTracks = subtitleTracks,
-        selectedSubtitleIndex = selectedSubtitleIndex,
-        selectedAddonSubtitle = effectiveSelectedAddonSubtitle,
-    )
-    val playbackOptionId = selectedSubtitleOptionId(
-        subtitleTracks = subtitleTracks,
-        selectedSubtitleIndex = selectedSubtitleIndex,
-        selectedAddonSubtitle = effectiveSelectedAddonSubtitle,
-    )
-    val subtitleStructureKey = subtitleTracksStructureKey(subtitleTracks)
-    val addonStructureKey = addonSubtitlesStructureKey(addonSubtitles)
+    // Cached by input identity: this modal recomposes every frame while the
+    // learning panel tracks playback, and the lists only change wholesale.
+    // Building structure-key strings here used to join every subtitle entry
+    // into one large string per frame, even while the modal was closed.
+    val effectiveSelectedAddonSubtitle = remember(
+        addonSubtitles,
+        selectedAddonSubtitle,
+        selectedAddonSubtitleId,
+    ) {
+        selectedAddonSubtitle ?: addonSubtitles.findSelectedAddon(selectedAddonSubtitleId)
+    }
+    val playbackLanguageKey = remember(
+        subtitleTracks,
+        selectedSubtitleIndex,
+        effectiveSelectedAddonSubtitle,
+    ) {
+        selectedSubtitleLanguageKey(
+            subtitleTracks = subtitleTracks,
+            selectedSubtitleIndex = selectedSubtitleIndex,
+            selectedAddonSubtitle = effectiveSelectedAddonSubtitle,
+        )
+    }
+    val playbackOptionId = remember(
+        subtitleTracks,
+        selectedSubtitleIndex,
+        effectiveSelectedAddonSubtitle,
+    ) {
+        selectedSubtitleOptionId(
+            subtitleTracks = subtitleTracks,
+            selectedSubtitleIndex = selectedSubtitleIndex,
+            selectedAddonSubtitle = effectiveSelectedAddonSubtitle,
+        )
+    }
     val languageItems = remember(
-        subtitleStructureKey,
-        addonStructureKey,
+        subtitleTracks,
+        addonSubtitles,
         preferredSubtitleLanguage,
         secondaryPreferredSubtitleLanguage,
         subtitleStyle.showOnlyPreferredLanguages,
@@ -139,15 +158,17 @@ fun SubtitleModal(
         )
     }
     var pendingOptionId by remember(visible) { mutableStateOf<String?>(playbackOptionId) }
-    val options = remember(activeLanguageKey, subtitleStructureKey, addonStructureKey) {
+    val options = remember(activeLanguageKey, subtitleTracks, addonSubtitles) {
         buildSubtitleSelectionOptions(activeLanguageKey, subtitleTracks, addonSubtitles)
     }
     val keyedOptions = remember(options) { options.withDuplicateSafeLazyKeys { it.id } }
     val selectedOptionId = pendingOptionId ?: playbackOptionId
     val languageListState = rememberLazyListState()
     val optionsListState = rememberLazyListState()
-    val styleVisible = activeLanguageKey != SubtitleOffLanguageKey &&
-        selectedOptionId != null && options.any { it.id == selectedOptionId }
+    val styleVisible = remember(activeLanguageKey, selectedOptionId, options) {
+        activeLanguageKey != SubtitleOffLanguageKey &&
+            selectedOptionId != null && options.any { it.id == selectedOptionId }
+    }
 
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect

@@ -1369,14 +1369,28 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             controlsVisible = true
         },
     )
+    // The getters below re-filter and re-scan every addon subtitle on each
+    // access; this function recomposes per frame during learning playback,
+    // so resolve them once per actual input change.
+    val cachedVisibleAddonSubtitles = remember(
+        addonSubtitles,
+        importedAddonSubtitles,
+        playerSettingsUiState,
+        selectedAddonSubtitleId,
+    ) { visibleAddonSubtitles }
+    val cachedSelectedAddonSubtitle = remember(
+        addonSubtitles,
+        importedAddonSubtitles,
+        selectedAddonSubtitleId,
+    ) { selectedAddonSubtitle }
     val mergePickerTracks = serverSubtitleTracks.ifEmpty { subtitleTracks }.filter { track ->
         track.formatBadge != SubtitleFormatBadge.PGS &&
             track.formatBadge != SubtitleFormatBadge.VOBSUB &&
             track.formatBadge != SubtitleFormatBadge.DVB &&
             (useCustomSubtitles || track.index != selectedSubtitleIndex)
     }
-    val selectedAddonForMerge = selectedAddonSubtitle
-    val mergePickerAddons = visibleAddonSubtitles.filter { addon ->
+    val selectedAddonForMerge = cachedSelectedAddonSubtitle
+    val mergePickerAddons = cachedVisibleAddonSubtitles.filter { addon ->
         !useCustomSubtitles || selectedAddonForMerge == null ||
             addon.selectionKey != selectedAddonForMerge.selectionKey
     }
@@ -1462,12 +1476,12 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         } else {
             serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
         },
-        addonSubtitles = visibleAddonSubtitles,
+        addonSubtitles = cachedVisibleAddonSubtitles,
         selectedAddonSubtitleId = selectedAddonSubtitleId,
         isLoadingAddonSubtitles = isLoadingAddonSubtitles,
         subtitleStyle = activeSubtitleStyle,
         subtitleDelayMs = subtitleDelayMs,
-        selectedAddonSubtitle = selectedAddonSubtitle,
+        selectedAddonSubtitle = cachedSelectedAddonSubtitle,
         subtitleAutoSyncState = subtitleAutoSyncState,
         onBuiltInSubtitleTrackSelected = { index ->
             if (serverSubtitleTracks.isNotEmpty() && index >= 0) {
@@ -1637,7 +1651,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         mediaInfo = streamMediaInfo,
         audioTrack = audioTracks.firstOrNull { it.index == selectedAudioIndex },
         subtitleTrack = subtitleTracks.firstOrNull { it.index == selectedSubtitleIndex }.takeIf { !useCustomSubtitles },
-        addonSubtitle = selectedAddonSubtitle.takeIf { useCustomSubtitles },
+        addonSubtitle = cachedSelectedAddonSubtitle.takeIf { useCustomSubtitles },
         onDismiss = { showStreamInfo = false },
     )
     val switchEngineTarget = playerController?.playbackEngine?.switchTarget
@@ -2023,7 +2037,9 @@ private fun LearningSubtitlePanel(
     // Highlighting and list navigation are separate: a subtitle gap has no active cue,
     // but playback still has a meaningful position in the subtitle timeline.
     val subtitleStatus = PlayerLearningSubtitleState.status
-    val translatedCueCount = cues.count { !it.translationText.isNullOrBlank() }
+    val translatedCueCount = remember(cues) {
+        cues.count { !it.translationText.isNullOrBlank() }
+    }
     LaunchedEffect(translatedCueCount) {
         if (translatedCueCount > 0) {
             PlayerLearningSubtitleState.recordTranslationDiagnostic("首条中文显示", "当前已显示译文 ${translatedCueCount} 条")
@@ -2037,7 +2053,7 @@ private fun LearningSubtitlePanel(
     val isPartialCapture = PlayerLearningSubtitleState.isPartialCapture
     val scrollTargetIndex = remember(cues, positionMs, isLiveCapture, prefixMaxEndMs) {
         if (isLiveCapture) findLiveCaptureLearningSubtitleScrollIndex(cues, prefixMaxEndMs, positionMs)
-        else findLearningSubtitleScrollIndex(cues, positionMs)
+        else findLearningSubtitleScrollIndex(cues, prefixMaxEndMs, positionMs)
     }
     val timelineCoversPosition = subtitleStatus == LearningSubtitleStatus.READY ||
         (cues.lastOrNull()?.endTimeMs ?: Long.MIN_VALUE) >= positionMs
@@ -2126,7 +2142,7 @@ private fun LearningSubtitlePanel(
         val effectivePositionMs = pendingLiveSeekPositionMs ?: targetPositionMs
         val targetIndex = if (isLiveCapture) {
             findLiveCaptureLearningSubtitleScrollIndex(cues, prefixMaxEndMs, effectivePositionMs)
-        } else findLearningSubtitleScrollIndex(cues, effectivePositionMs)
+        } else findLearningSubtitleScrollIndex(cues, prefixMaxEndMs, effectivePositionMs)
         val targetCue = cues.getOrNull(targetIndex)
 
         if (!isLiveCapture && !isPartialCapture) {
@@ -2809,7 +2825,7 @@ private fun LearningSubtitlePanel(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable(enabled = cues.isNotEmpty()) {
-                            val index = findLearningSubtitleScrollIndex(cues, positionMs)
+                            val index = findLearningSubtitleScrollIndex(cues, prefixMaxEndMs, positionMs)
                             cues.getOrNull((index - 1).coerceAtLeast(0))?.let { cue ->
                                 repeatJob?.cancel()
                                 repeatJob = null
@@ -2852,7 +2868,7 @@ private fun LearningSubtitlePanel(
                         .clickable(enabled = cues.isNotEmpty()) {
                             repeatJob?.cancel()
                             repeatJob = null
-                            val index = findLearningSubtitleScrollIndex(cues, positionMs)
+                            val index = findLearningSubtitleScrollIndex(cues, prefixMaxEndMs, positionMs)
                             cues.getOrNull((index + 1).coerceAtMost(cues.lastIndex))?.let { cue ->
                                 repeatCueStartMs = cue.startTimeMs
                                 onNext(cue)
