@@ -2981,8 +2981,10 @@ private fun LearningSubtitlePanel(
             }
             Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
         }
-        PlayerLearningSubtitleState.lockDiagMessage?.let { message ->
-            Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+        if (PlayerLearningSubtitleState.LOCK_DIAG_DISPLAY_ENABLED) {
+            PlayerLearningSubtitleState.lockDiagMessage?.let { message ->
+                Text(text = message, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+            }
         }
         Spacer(Modifier.height(2.dp))
         toolbarContent()

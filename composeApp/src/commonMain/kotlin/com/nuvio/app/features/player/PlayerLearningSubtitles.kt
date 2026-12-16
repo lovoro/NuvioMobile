@@ -264,6 +264,9 @@ object PlayerLearningSubtitleState {
     // return. Snapshot count vs locked duration exposes process freezing or
     // throttling by the system; minimum buffered-ahead exposes download
     // starvation; frame count verifies the highlight loop really stops.
+    // Display hidden after lock-screen verification passed (2026-12-16);
+    // collection code kept — flip to true to show the diagnostic line again.
+    const val LOCK_DIAG_DISPLAY_ENABLED = false
     var lockDiagMessage by mutableStateOf<String?>(null)
         private set
     private val lockDiagLock = Any()
