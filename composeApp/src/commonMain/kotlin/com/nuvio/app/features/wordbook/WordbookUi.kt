@@ -173,6 +173,10 @@ fun WordbookDialog(
                             reviewing = false
                         }
                     } else {
+                        // Auto-pronounce each new review card.
+                        LaunchedEffect(reviewIndex, entry.word) {
+                            WordSpeaker.speak(entry.word)
+                        }
                         Text(
                             text = "${reviewIndex + 1}/${reviewQueue.size}",
                             style = MaterialTheme.typography.bodySmall,
@@ -444,7 +448,11 @@ private fun WordbookEntryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(colors.surfaceVariant)
-            .clickable { onToggle() }
+            .clickable {
+                // Auto-pronounce when expanding to view the word.
+                if (!expanded) WordSpeaker.speak(entry.word)
+                onToggle()
+            }
             .padding(14.dp),
     ) {
         Row(
